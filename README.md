@@ -188,9 +188,9 @@ python -m src.eval.build_retrieval_eval_template \
   --output data/eval/retrieval_eval_queries_draft.csv
 ```
 
-`templates/retrieval_query_specs.csv` and `templates/retrieval_eval_queries_draft.csv` are dataset-derived starting points from the current 200-video collection. Manually verify the positive videos and time ranges before reporting scores.
+`templates/retrieval_eval_queries.csv` is the current runnable representative evaluation set for the 200-video collection. `templates/retrieval_query_specs.csv` and `templates/retrieval_eval_queries_draft.csv` are dataset-derived draft files used when regenerating or reviewing evaluation queries.
 
-The generated file includes all columns from `templates/retrieval_eval_queries.csv`, plus review helpers such as `auto_match_count` and `needs_review`. It uses `positive_segments` for scene-level evaluation and `positive_video_ids` for video-level evaluation.
+The generated draft includes the same required evaluation columns, plus review helpers such as `auto_match_count` and `needs_review`. It uses `positive_segments` for scene-level evaluation and `positive_video_ids` for video-level evaluation.
 
 The evaluation CSV also includes `eval_group`:
 
@@ -220,21 +220,25 @@ Main retrieval results:
 
 | Mode | Queries | Recall@1 | Recall@5 | MRR | mean best IoU |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| text-only | 30 | 0.433 | 0.733 | 0.565 | 0.600 |
-| image-only | 30 | 0.133 | 0.267 | 0.196 | 0.415 |
-| hybrid | 30 | 0.367 | 0.700 | 0.511 | 0.567 |
-| unified | 30 | 0.433 | 0.767 | 0.575 | 0.500 |
+| text-only | 30 | 0.467 | 0.700 | 0.578 | 0.600 |
+| image-only | 30 | 0.100 | 0.267 | 0.176 | 0.382 |
+| hybrid | 30 | 0.400 | 0.667 | 0.532 | 0.567 |
+| unified | 30 | 0.533 | 0.767 | 0.628 | 0.508 |
 
 Secondary visual-state results:
 
 | Mode | Queries | Recall@1 | Recall@5 | MRR | mean best IoU |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| text-only | 10 | 0.100 | 0.100 | 0.133 | 0.400 |
+| text-only | 10 | 0.100 | 0.100 | 0.133 | 0.267 |
 | image-only | 10 | 0.000 | 0.100 | 0.031 | 0.200 |
-| hybrid | 10 | 0.100 | 0.100 | 0.123 | 0.400 |
-| unified | 10 | 0.100 | 0.100 | 0.100 | 0.100 |
+| hybrid | 10 | 0.100 | 0.100 | 0.123 | 0.317 |
+| unified | 10 | 0.100 | 0.200 | 0.125 | 0.167 |
 
-The main results show that text retrieval is strong for cooking shorts because many ingredients and actions are explicitly captured in captions. Unified search ties text-only on Recall@1 and improves the main Recall@5 and MRR, with the largest gain on compound queries where the system first identifies a recipe video and then searches for the target moment inside it.
+The main results show that text retrieval is strong for cooking shorts because many ingredients and actions are explicitly captured in captions. Unified search now improves the main Recall@1 and MRR over the flat hybrid baseline, with the largest gain on compound queries where the system first identifies a recipe video and then searches for the target moment inside it.
+
+After the compound scene merge/reranking patch, unified compound Recall@1 improved from `0.50` to `0.75`, and compound MRR improved from `0.656` to `0.792`. This supports the two-stage design for practical queries such as "find the soy sauce moment inside the potato-braising video."
+
+The analyzer strategy is selective rather than LLM-only. Structured retrieval queries are handled reliably by the rule-based analyzer, while ambiguous, conversational, summary, and recommendation-style queries can be routed to Gemini when an API key is available. The rule analyzer remains the fallback when LLM calls fail because of quota, latency, or temporary server errors.
 
 Image-only retrieval is weaker as a standalone method, especially on broad visual-state queries. This result is useful for analysis: it suggests that visual retrieval should be used as a supporting signal for the current demo, while future work should improve frame-level captions, multi-keyframe embeddings, OCR/ASR time alignment, and visual-state-specific evaluation.
 
@@ -244,7 +248,7 @@ Run retrieval evaluation:
 
 ```bash
 python -m src.eval.run_eval \
-  --queries data/eval/retrieval_eval_queries_draft.csv \
+  --queries templates/retrieval_eval_queries.csv \
   --adapter-path /path/to/siglip2_lora_qv_r16_best \
   --output-csv data/eval/retrieval_eval_results.csv \
   --output-topk-csv data/eval/query_topk_details.csv
@@ -254,7 +258,7 @@ Run Query Analyzer evaluation:
 
 ```bash
 python -m src.eval.analyzer_eval \
-  --queries data/eval/retrieval_eval_queries_draft.csv \
+  --queries templates/retrieval_eval_queries.csv \
   --output-csv data/eval/analyzer_eval_results.csv
 ```
 

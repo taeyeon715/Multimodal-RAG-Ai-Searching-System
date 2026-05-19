@@ -132,6 +132,19 @@ Local rule-only analyzer validation on the 40-query evaluation template after th
 | compound decomposition accuracy | 1.000 |
 | compound recipe hint accuracy | 1.000 |
 
+Rule-only retrieval evaluation after the compound scene merge/reranking patch showed a clear gain:
+
+| Metric | Before | After |
+| --- | ---: | ---: |
+| main Recall@1 | 0.467 | 0.533 |
+| main Recall@5 | 0.767 | 0.767 |
+| main MRR | 0.592 | 0.628 |
+| compound Recall@1 | 0.500 | 0.750 |
+| compound Recall@5 | 0.875 | 0.875 |
+| compound MRR | 0.656 | 0.792 |
+
+The query-level Top-K output confirmed the intended behavior. `감자조림 영상에서 간장 넣는 장면` and `어묵볶음 영상에서 간장 넣는 장면` both moved the correct recipe video and target scene to rank 1.
+
 ## 7. Rule vs LLM Analyzer Observation
 
 A follow-up LLM-first run was executed with `QUERY_ANALYZER_MODE=gemini`. Out of 40 evaluation queries, 20 were handled by Gemini and 20 fell back to the rule-based analyzer because of Gemini quota or temporary server errors such as `429 RESOURCE_EXHAUSTED` and `503 UNAVAILABLE`.
@@ -149,15 +162,24 @@ Therefore, the preferred long-term analyzer policy is selective LLM routing:
 
 This finding reframes the LLM role. The LLM is not required for every retrieval query; it is most valuable when the query is ambiguous or asks for reasoning or generation beyond retrieval.
 
-## 8. Next Improvements
+## 8. Search Evaluation Polish Patch
 
-The next iteration should focus on the remaining ranking and metadata-generalization issues.
+The final polish step before metadata generalization focuses on closing the remaining scene-level ranking issue and making the evaluation files easier to run.
 
-- Add ingredient lexical bonus for captions that explicitly contain the target ingredient, such as `간장`, `진간장`, or `국간장`.
+- A small ingredient lexical bonus is applied only to compound ingredient/action queries when the caption explicitly contains the target ingredient, such as `간장`, `진간장`, or `국간장`.
+- `templates/retrieval_eval_queries.csv` is kept as the runnable representative evaluation file.
+- `templates/retrieval_eval_queries_draft.csv` remains the auto-generated draft/review file.
+- README result tables are updated with the latest main and secondary retrieval scores.
+
+## 9. Next Improvements
+
+The next iteration should focus on metadata-generalization issues.
+
 - Add an evaluation condition that removes manual `recipe_name` from search text to measure dependence on curated metadata.
 - Add a later condition using automatically inferred metadata from title, ASR, OCR, and scene captions.
+- Compare manual recipe labels, YouTube title-derived labels, ASR/OCR-derived metadata, and generated scene captions as separate indexing conditions.
 
-## 9. Reporting Framing
+## 10. Reporting Framing
 
 The current result should be described as an iterative evaluation process:
 

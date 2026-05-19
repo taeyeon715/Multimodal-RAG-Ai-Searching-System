@@ -15,6 +15,22 @@ from src.search.hybrid_search import hybrid_search, text_search
 from src.search.query_analyzer import QueryPlan, analyze_query
 
 
+INGREDIENT_LEXICAL_BONUS = 0.15
+
+INGREDIENT_ALIASES = {
+    "간장": ["간장", "진간장", "국간장", "양조간장"],
+    "고추장": ["고추장"],
+    "고춧가루": ["고춧가루", "고추가루"],
+    "대파": ["대파", "파"],
+    "김치": ["김치"],
+    "두부": ["두부"],
+    "계란": ["계란"],
+    "마늘": ["마늘"],
+    "양파": ["양파"],
+    "된장": ["된장"],
+}
+
+
 @dataclass
 class VideoCandidate:
     video_id: str
@@ -176,6 +192,29 @@ def _merge_prioritized_scene_results(
     return merged
 
 
+def _ingredient_terms_from_scene_query(scene_query: str) -> list[str]:
+    normalized = re.sub(r"\s+", "", scene_query)
+    for ingredient, aliases in INGREDIENT_ALIASES.items():
+        if ingredient in normalized:
+            return aliases
+    return []
+
+
+def _apply_ingredient_lexical_bonus(
+    candidates: list[ScoredCandidate],
+    scene_query: str,
+    bonus: float = INGREDIENT_LEXICAL_BONUS,
+) -> list[ScoredCandidate]:
+    terms = _ingredient_terms_from_scene_query(scene_query)
+    if not terms:
+        return candidates
+    for candidate in candidates:
+        caption = str(candidate.payload.get("caption", ""))
+        if any(term in caption for term in terms):
+            candidate.hybrid_score += bonus
+    return sorted(candidates, key=lambda item: item.hybrid_score, reverse=True)
+
+
 def _scene_weights_for_plan(plan: QueryPlan) -> tuple[float, float]:
     if plan.intent == "compound_scene_search" and plan.query_type == "ingredient_action":
         return 0.8, 0.2
@@ -296,6 +335,8 @@ def unified_search(
                 beta=scene_beta,
                 video_id=video.video_id,
             )
+            if plan.query_type == "ingredient_action":
+                group = _apply_ingredient_lexical_bonus(group, scene_query)
             scene_groups.append((video.recipe_match_score > 0, group))
         scenes = _merge_prioritized_scene_results(scene_groups, top_k)
         return _build_result(plan, scenes, videos, "compound")
