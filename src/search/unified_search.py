@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -38,19 +39,43 @@ class UnifiedSearchResult:
     message: str = ""
 
 
-def _video_candidates_from_results(results: list[Any], limit: int = 5) -> list[VideoCandidate]:
+def _normalize_recipe_text(value: str) -> str:
+    value = re.sub(r"[\s_-]+", "", value)
+    return value.replace("요리", "").replace("영상", "").replace("쇼츠", "").replace("레시피", "")
+
+
+def _recipe_match_boost(recipe_name: str, hint: str) -> float:
+    if not hint:
+        return 0.0
+    recipe = _normalize_recipe_text(recipe_name)
+    target = _normalize_recipe_text(hint)
+    if not recipe or not target:
+        return 0.0
+    if recipe == target:
+        return 1.0
+    if target in recipe or recipe in target:
+        return 0.7
+    return 0.0
+
+
+def _video_candidates_from_results(
+    results: list[Any],
+    limit: int = 5,
+    recipe_name_hint: str = "",
+) -> list[VideoCandidate]:
     grouped: dict[str, VideoCandidate] = {}
     for item in results:
         payload = dict(item.payload or {})
         video_id = str(payload.get("video_id", ""))
         if not video_id:
             continue
-        score = float(getattr(item, "score", 0.0))
+        recipe_name = str(payload.get("recipe_name", ""))
+        score = float(getattr(item, "score", 0.0)) + _recipe_match_boost(recipe_name, recipe_name_hint)
         current = grouped.get(video_id)
         if current is None:
             grouped[video_id] = VideoCandidate(
                 video_id=video_id,
-                recipe_name=str(payload.get("recipe_name", "")),
+                recipe_name=recipe_name,
                 score=score,
                 scene_count=1,
                 youtube_url=str(payload.get("youtube_url", "")),
@@ -187,7 +212,7 @@ def unified_search(
 
     if plan.intent == "video_search":
         raw = text_search(client, bge, plan.video_query or query, collection_name, top_n=max(top_k * 4, 20))
-        videos = _video_candidates_from_results(raw, limit=top_k)
+        videos = _video_candidates_from_results(raw, limit=top_k, recipe_name_hint=plan.recipe_name_hint)
         scenes = hybrid_search(
             client,
             bge,
@@ -202,7 +227,7 @@ def unified_search(
 
     if plan.intent == "compound_scene_search" and plan.scope == "video_candidate":
         raw_videos = text_search(client, bge, plan.video_query or query, collection_name, top_n=30)
-        videos = _video_candidates_from_results(raw_videos, limit=3)
+        videos = _video_candidates_from_results(raw_videos, limit=3, recipe_name_hint=plan.recipe_name_hint)
         scene_groups = [
             hybrid_search(
                 client,

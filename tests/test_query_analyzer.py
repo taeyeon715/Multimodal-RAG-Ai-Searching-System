@@ -1,4 +1,4 @@
-from src.search.query_analyzer import rule_based_analyze
+from src.search.query_analyzer import analyze_query, rule_based_analyze
 
 
 def test_rule_analyzer_video_search():
@@ -21,6 +21,7 @@ def test_rule_analyzer_compound_scene_search():
     assert plan.scope == "video_candidate"
     assert "\uae40\uce58\ucc0c\uac1c" in plan.video_query
     assert "\ub300\ud30c" in plan.scene_query
+    assert plan.recipe_name_hint == "\uae40\uce58\ucc0c\uac1c"
 
 
 def test_rule_analyzer_summary():
@@ -34,3 +35,23 @@ def test_rule_analyzer_ambiguous_context_scene():
     plan = rule_based_analyze("\uadf8 \uc7a5\uba74 \ubcf4\uc5ec\uc918")
     assert plan.intent == "in_video_search"
     assert plan.scope == "video_candidate"
+
+
+def test_rule_analyzer_cooking_process():
+    plan = rule_based_analyze("\ub0c4\ube44\uc5d0\uc11c \ub053\uc774\ub294 \uc7a5\uba74")
+    assert plan.intent == "scene_search"
+    assert plan.query_type == "cooking_process"
+
+
+def test_rule_analyzer_visual_state():
+    plan = rule_based_analyze("\ub178\ub987\ud558\uac8c \uc775\uc740 \uc7a5\uba74")
+    assert plan.intent == "scene_search"
+    assert plan.query_type == "visual_state"
+    assert plan.weights.image > plan.weights.text
+
+
+def test_analyze_query_rule_mode_avoids_gemini(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "unused")
+    plan = analyze_query("\ub300\ud30c \ub123\ub294 \uc7a5\uba74", mode="rule")
+    assert plan.analyzer == "rule"
+    assert plan.intent == "scene_search"

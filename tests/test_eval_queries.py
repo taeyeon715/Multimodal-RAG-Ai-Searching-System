@@ -71,6 +71,31 @@ def test_evaluate_analyzer_summary(monkeypatch):
     assert summary["intent_accuracy"] == 1.0
 
 
+def test_evaluate_analyzer_compound_decomposition(monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    df = pd.DataFrame(
+        [
+            {
+                "query": "\uac10\uc790\uc870\ub9bc \uc601\uc0c1\uc5d0\uc11c \uac04\uc7a5 \ub123\ub294 \uc7a5\uba74",
+                "query_type": "compound",
+                "expected_intent": "compound_scene_search",
+                "expected_result_type": "compound",
+                "expected_scope": "video_candidate",
+                "positive_segments": '[{"video_id": "short_009", "start_time": 40, "end_time": 41}]',
+                "target_video_id": "",
+                "notes": "",
+            }
+        ]
+    )
+
+    detail, summary = evaluate_analyzer(df, mode="rule")
+
+    assert detail.iloc[0]["decomposition_correct"] == True
+    assert detail.iloc[0]["recipe_hint_correct"] == True
+    assert summary["compound_decomposition_accuracy"] == 1.0
+    assert summary["compound_recipe_hint_accuracy"] == 1.0
+
+
 def test_video_search_eval_uses_positive_video_ids(monkeypatch):
     df = pd.DataFrame(
         [

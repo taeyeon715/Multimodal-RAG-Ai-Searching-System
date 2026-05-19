@@ -283,8 +283,26 @@ def export_query_topk_details(
     for _, row in queries.iterrows():
         positives = _load_positive_segments(row["positive_segments"])
         positive_video_ids = _load_positive_video_ids(row.get("positive_video_ids", ""), positives)
+        unified_plan: Any = None
         for mode in modes:
-            results = _search_results_for_mode(row, client, bge, siglip, mode, collection_name, top_k)[:top_k]
+            if mode == "unified":
+                from src.search.unified_search import unified_search
+
+                query = str(row["query"])
+                video_id = str(row.get("target_video_id", "") or "").strip() or None
+                unified = unified_search(
+                    client,
+                    bge,
+                    siglip,
+                    query,
+                    collection_name=collection_name,
+                    top_k=top_k,
+                    optional_video_id=video_id,
+                )
+                unified_plan = unified.plan
+                results = (unified.videos if _is_video_eval(row) else unified.scenes)[:top_k]
+            else:
+                results = _search_results_for_mode(row, client, bge, siglip, mode, collection_name, top_k)[:top_k]
             for rank, result in enumerate(results, start=1):
                 payload = dict(getattr(result, "payload", None) or {})
                 video_id = _candidate_video_id(result)
@@ -307,6 +325,13 @@ def export_query_topk_details(
                         "hybrid_score": scores["hybrid_score"],
                         "video_hit": video_id in positive_video_ids if positive_video_ids else False,
                         "best_iou": 0.0 if _is_video_eval(row) else _best_iou_for_result(result, positives),
+                        "analyzer": getattr(unified_plan, "analyzer", "") if mode == "unified" else "",
+                        "intent": getattr(unified_plan, "intent", "") if mode == "unified" else "",
+                        "scope": getattr(unified_plan, "scope", "") if mode == "unified" else "",
+                        "video_query": getattr(unified_plan, "video_query", "") if mode == "unified" else "",
+                        "scene_query": getattr(unified_plan, "scene_query", "") if mode == "unified" else "",
+                        "recipe_name_hint": getattr(unified_plan, "recipe_name_hint", "") if mode == "unified" else "",
+                        "analyzer_confidence": getattr(unified_plan, "confidence", "") if mode == "unified" else "",
                     }
                 )
     return pd.DataFrame(rows)

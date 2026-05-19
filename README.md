@@ -108,6 +108,14 @@ QDRANT_API_KEY
 GEMINI_API_KEY  # optional; rule-based analyzer is used when omitted
 ```
 
+Optional analyzer settings:
+
+```text
+GEMINI_ANALYZER_MODEL=gemini-2.5-flash-lite
+QUERY_ANALYZER_MODE=gemini  # use rule for deterministic rule-only evaluation
+QUERY_ANALYZER_CACHE_PATH=/tmp/query_analyzer_cache.jsonl
+```
+
 Expected Google Drive layout:
 
 ```text
