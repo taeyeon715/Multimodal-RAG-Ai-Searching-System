@@ -2,21 +2,45 @@ from __future__ import annotations
 
 import argparse
 import uuid
-from typing import Iterable
+from typing import TYPE_CHECKING, Iterable
 
 import numpy as np
 import pandas as pd
-from qdrant_client import QdrantClient, models
 
-from src.index.qdrant_client import get_qdrant_client
-from src.models.bge_encoder import BGEEncoder
-from src.models.siglip_encoder import SigLIPEncoder
+if TYPE_CHECKING:
+    from qdrant_client import QdrantClient
+
+    from src.models.bge_encoder import BGEEncoder
+    from src.models.siglip_encoder import SigLIPEncoder
 
 
 COLLECTION_NAME = "cooking_segments"
 IMAGE_VECTOR = "image_siglip"
 TEXT_VECTOR = "text_bge"
-OPTIONAL_TEXT_FIELDS = ("title_text", "asr_text", "ocr_text", "scene_caption")
+TEXT_PROFILES = ("manual_recipe", "caption_only", "title_caption", "auto_metadata")
+OPTIONAL_TEXT_FIELDS = (
+    "title_text",
+    "asr_text",
+    "ocr_text",
+    "scene_caption",
+    "auto_recipe_name",
+    "auto_title_summary",
+    "auto_ingredient_tags",
+    "auto_action_tags",
+    "auto_metadata_text",
+    "metadata_source",
+)
+MANUAL_RECIPE_FIELDS = ("recipe_name", "title_text", "asr_text", "ocr_text", "scene_caption", "caption")
+CAPTION_ONLY_FIELDS = ("caption",)
+TITLE_CAPTION_FIELDS = ("title_text", "caption")
+AUTO_METADATA_FIELDS = (
+    "auto_recipe_name",
+    "auto_title_summary",
+    "auto_ingredient_tags",
+    "auto_action_tags",
+    "auto_metadata_text",
+    "caption",
+)
 
 
 def stable_point_id(segment_id: str) -> str:
@@ -24,20 +48,33 @@ def stable_point_id(segment_id: str) -> str:
 
 
 def _clean_text(value: object) -> str:
-    if value is None or pd.isna(value):
+    if value is None:
+        return ""
+    if isinstance(value, (list, tuple, set)):
+        return ", ".join(str(item).strip() for item in value if str(item).strip())
+    if pd.isna(value):
         return ""
     return str(value).strip()
 
 
-def make_search_text(row: pd.Series) -> str:
-    parts = [_clean_text(row.get("recipe_name", ""))]
-    for field in OPTIONAL_TEXT_FIELDS:
+def _fields_for_profile(text_profile: str) -> tuple[str, ...]:
+    if text_profile == "manual_recipe":
+        return MANUAL_RECIPE_FIELDS
+    if text_profile == "caption_only":
+        return CAPTION_ONLY_FIELDS
+    if text_profile == "title_caption":
+        return TITLE_CAPTION_FIELDS
+    if text_profile == "auto_metadata":
+        return AUTO_METADATA_FIELDS
+    raise ValueError(f"Unknown text_profile: {text_profile}. Expected one of {TEXT_PROFILES}")
+
+
+def make_search_text(row: pd.Series, text_profile: str = "manual_recipe") -> str:
+    parts: list[str] = []
+    for field in _fields_for_profile(text_profile):
         value = _clean_text(row.get(field, ""))
-        if value:
+        if value and value not in parts:
             parts.append(value)
-    caption = _clean_text(row.get("scene_caption", "")) or _clean_text(row.get("caption", ""))
-    if caption and caption not in parts:
-        parts.append(caption)
     return ". ".join(part for part in parts if part).strip(". ")
 
 
@@ -48,6 +85,8 @@ def create_collection(
     text_dim: int,
     recreate: bool = False,
 ) -> None:
+    from qdrant_client import models
+
     if client.collection_exists(collection_name):
         if not recreate:
             return
@@ -80,15 +119,18 @@ def build_and_upsert(
     collection_name: str = COLLECTION_NAME,
     recreate: bool = False,
     batch_size: int = 32,
+    text_profile: str = "manual_recipe",
 ) -> None:
+    from qdrant_client import models
+
     first = segments.iloc[:1]
     image_dim = int(siglip.encode_images(first["frame_path"].tolist()).shape[-1])
-    text_dim = int(bge.encode([make_search_text(first.iloc[0])]).shape[-1])
+    text_dim = int(bge.encode([make_search_text(first.iloc[0], text_profile=text_profile)]).shape[-1])
     create_collection(client, collection_name, image_dim=image_dim, text_dim=text_dim, recreate=recreate)
 
     for batch_df in iter_batches(segments, batch_size):
         image_vecs = siglip.encode_images(batch_df["frame_path"].tolist(), batch_size=batch_size)
-        text_vecs = bge.encode([make_search_text(row) for _, row in batch_df.iterrows()])
+        text_vecs = bge.encode([make_search_text(row, text_profile=text_profile) for _, row in batch_df.iterrows()])
         points = []
         for idx, (_, row) in enumerate(batch_df.iterrows()):
             payload = {
@@ -128,13 +170,27 @@ def main() -> None:
     parser.add_argument("--collection", default=COLLECTION_NAME)
     parser.add_argument("--recreate", action="store_true")
     parser.add_argument("--batch-size", type=int, default=32)
+    parser.add_argument("--text-profile", choices=TEXT_PROFILES, default="manual_recipe")
     args = parser.parse_args()
+
+    from src.index.qdrant_client import get_qdrant_client
+    from src.models.bge_encoder import BGEEncoder
+    from src.models.siglip_encoder import SigLIPEncoder
 
     df = pd.read_parquet(args.segments)
     client = get_qdrant_client()
     siglip = SigLIPEncoder(adapter_path=args.adapter_path)
     bge = BGEEncoder()
-    build_and_upsert(df, client, siglip, bge, args.collection, args.recreate, args.batch_size)
+    build_and_upsert(
+        df,
+        client,
+        siglip,
+        bge,
+        args.collection,
+        args.recreate,
+        args.batch_size,
+        text_profile=args.text_profile,
+    )
 
 
 if __name__ == "__main__":

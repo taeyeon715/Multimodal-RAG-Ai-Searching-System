@@ -67,6 +67,19 @@ The demo exposes a unified search flow:
 
 The current implementation uses a query analyzer to choose the search intent, scope, and text/image fusion weights. Gemini can be used for query analysis when an API key is available; otherwise the demo falls back to a rule-based analyzer. The individual scores remain visible so search behavior can be inspected during demos.
 
+### Metadata ablation profiles
+
+The index builder supports text profiles for measuring how much retrieval depends on manual recipe metadata:
+
+- `manual_recipe`: current baseline using recipe metadata and available text sources
+- `caption_only`: scene caption only, excluding `recipe_name` from the text embedding
+- `title_caption`: title text plus caption
+- `auto_metadata`: generated metadata fields plus caption
+
+These profiles are intended for separate Qdrant collections such as `cooking_segments_manual_recipe` and `cooking_segments_caption_only`. The payload still keeps `recipe_name` for display and evaluation; only the text embedding input changes.
+
+See [docs/metadata_ablation_plan.md](docs/metadata_ablation_plan.md) for the evaluation plan behind this dependency analysis.
+
 ## Repository Structure
 
 ```text
@@ -140,6 +153,17 @@ For the first run:
 01_prepare_metadata.ipynb
 02_build_qdrant_index.ipynb
 03_gradio_demo.ipynb
+```
+
+For metadata ablation, rebuild separate Qdrant collections by changing `TEXT_PROFILE` and `COLLECTION_NAME` in `02_build_qdrant_index.ipynb`, or use the CLI:
+
+```bash
+python -m src.index.build_index \
+  --segments /path/to/canonical_segments.parquet \
+  --adapter-path /path/to/siglip2_lora_qv_r16_best \
+  --collection cooking_segments_caption_only \
+  --text-profile caption_only \
+  --recreate
 ```
 
 After the Qdrant index has been built, normal demo iteration only needs:
@@ -250,6 +274,7 @@ Run retrieval evaluation:
 python -m src.eval.run_eval \
   --queries templates/retrieval_eval_queries.csv \
   --adapter-path /path/to/siglip2_lora_qv_r16_best \
+  --collection cooking_segments_manual_recipe \
   --output-csv data/eval/retrieval_eval_results.csv \
   --output-topk-csv data/eval/query_topk_details.csv
 ```

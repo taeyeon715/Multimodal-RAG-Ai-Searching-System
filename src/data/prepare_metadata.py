@@ -27,6 +27,12 @@ OPTIONAL_TEXT_COLUMNS = [
     "asr_text",
     "ocr_text",
     "scene_caption",
+    "auto_recipe_name",
+    "auto_title_summary",
+    "auto_ingredient_tags",
+    "auto_action_tags",
+    "auto_metadata_text",
+    "metadata_source",
 ]
 
 
