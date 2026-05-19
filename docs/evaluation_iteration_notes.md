@@ -171,6 +171,19 @@ The final polish step before metadata generalization focuses on closing the rema
 - `templates/retrieval_eval_queries_draft.csv` remains the auto-generated draft/review file.
 - README result tables are updated with the latest main and secondary retrieval scores.
 
+Rule-only retrieval evaluation after adding the lexical bonus showed another compound-query improvement:
+
+| Metric | Before lexical bonus | After lexical bonus |
+| --- | ---: | ---: |
+| main Recall@1 | 0.533 | 0.567 |
+| main Recall@5 | 0.767 | 0.767 |
+| main MRR | 0.628 | 0.650 |
+| compound Recall@1 | 0.750 | 0.875 |
+| compound Recall@5 | 0.875 | 0.875 |
+| compound MRR | 0.792 | 0.875 |
+
+The clearest case was `돼지갈비찜 영상에서 간장 넣는 장면`: the scene containing `진간장` moved to rank 1 with temporal IoU 1.0. The previous fixes for `감자조림` and `어묵볶음` remained stable at rank 1.
+
 ## 9. Next Improvements
 
 The next iteration should focus on metadata-generalization issues.

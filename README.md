@@ -223,7 +223,7 @@ Main retrieval results:
 | text-only | 30 | 0.467 | 0.700 | 0.578 | 0.600 |
 | image-only | 30 | 0.100 | 0.267 | 0.176 | 0.382 |
 | hybrid | 30 | 0.400 | 0.667 | 0.532 | 0.567 |
-| unified | 30 | 0.533 | 0.767 | 0.628 | 0.508 |
+| unified | 30 | 0.567 | 0.767 | 0.650 | 0.508 |
 
 Secondary visual-state results:
 
@@ -234,9 +234,9 @@ Secondary visual-state results:
 | hybrid | 10 | 0.100 | 0.100 | 0.123 | 0.317 |
 | unified | 10 | 0.100 | 0.200 | 0.125 | 0.167 |
 
-The main results show that text retrieval is strong for cooking shorts because many ingredients and actions are explicitly captured in captions. Unified search now improves the main Recall@1 and MRR over the flat hybrid baseline, with the largest gain on compound queries where the system first identifies a recipe video and then searches for the target moment inside it.
+The main results show that text retrieval is strong for cooking shorts because many ingredients and actions are explicitly captured in captions. Unified search now improves the main Recall@1 and MRR over both text-only and the flat hybrid baseline, with the largest gain on compound queries where the system first identifies a recipe video and then searches for the target moment inside it.
 
-After the compound scene merge/reranking patch, unified compound Recall@1 improved from `0.50` to `0.75`, and compound MRR improved from `0.656` to `0.792`. This supports the two-stage design for practical queries such as "find the soy sauce moment inside the potato-braising video."
+After the compound scene merge/reranking and ingredient lexical bonus patches, unified compound Recall@1 improved from `0.50` to `0.875`, and compound MRR improved from `0.656` to `0.875`. This supports the two-stage design for practical queries such as "find the soy sauce moment inside the potato-braising video."
 
 The analyzer strategy is selective rather than LLM-only. Structured retrieval queries are handled reliably by the rule-based analyzer, while ambiguous, conversational, summary, and recommendation-style queries can be routed to Gemini when an API key is available. The rule analyzer remains the fallback when LLM calls fail because of quota, latency, or temporary server errors.
 
