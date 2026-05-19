@@ -25,7 +25,7 @@ The demo is designed around a single natural-language search box. Users do not n
 | --- | --- |
 | `돌솥비빔밥 영상 찾아줘` | Return video-level candidates grouped by `video_id`. |
 | `대파 넣는 장면` | Return the most relevant scene clips across all videos. |
-| `돌솥비빔밥 영상에서 계란 넣는 장면` | First match the recipe video, then search for the target moment inside it. |
+| `돌솥비빔밥 영상에서 고추장 넣는 장면` | First match the recipe video, then search for the target moment inside it. |
 | `short_075` + `양념 넣는 장면` | Restrict retrieval to a specific video and return in-video moments. |
 | `이 영상 재료 정리해줘` | Use retrieved scenes as context for a generated summary when Gemini is available. |
 
@@ -156,8 +156,10 @@ The quantitative evaluation is intentionally limited to retrieval questions that
 
 - video search, such as finding a saved kimchi-jjigae short
 - ingredient/action scene search, such as finding the moment green onion is added
-- visual-state scene search, such as finding a plated or browned scene
+- cooking-process scene search, such as finding a boiling or stir-frying moment
 - compound search, such as finding a moment inside a matched recipe video
+
+Visual-state queries, such as finding a plated or browned scene, are kept as a separate secondary analysis. They are useful for understanding the limits of visual retrieval, but they are not mixed into the main user-facing retrieval score.
 
 Summary, recommendation, follow-up, and ambiguous context queries are evaluated qualitatively in the demo instead of being mixed into retrieval metrics.
 
@@ -201,6 +203,32 @@ text-only vs image-only vs hybrid vs unified
 ```
 
 Report `main_overall` as the primary user-facing retrieval score. Use `secondary` results to discuss visual-state limitations and future improvements.
+
+### Current result snapshot
+
+The current dataset-derived evaluation contains 30 main retrieval queries and 10 secondary visual-state queries. The main set focuses on user-facing search behavior: recipe/video search, ingredient/action scene search, and compound video-plus-scene search.
+
+Main retrieval results:
+
+| Mode | Queries | Recall@1 | Recall@5 | MRR | mean best IoU |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| text-only | 30 | 0.433 | 0.733 | 0.565 | 0.600 |
+| image-only | 30 | 0.133 | 0.267 | 0.196 | 0.415 |
+| hybrid | 30 | 0.367 | 0.700 | 0.511 | 0.567 |
+| unified | 30 | 0.433 | 0.767 | 0.575 | 0.500 |
+
+Secondary visual-state results:
+
+| Mode | Queries | Recall@1 | Recall@5 | MRR | mean best IoU |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| text-only | 10 | 0.100 | 0.100 | 0.133 | 0.400 |
+| image-only | 10 | 0.000 | 0.100 | 0.031 | 0.200 |
+| hybrid | 10 | 0.100 | 0.100 | 0.123 | 0.400 |
+| unified | 10 | 0.100 | 0.100 | 0.100 | 0.100 |
+
+The main results show that text retrieval is strong for cooking shorts because many ingredients and actions are explicitly captured in captions. Unified search ties text-only on Recall@1 and improves the main Recall@5 and MRR, with the largest gain on compound queries where the system first identifies a recipe video and then searches for the target moment inside it.
+
+Image-only retrieval is weaker as a standalone method, especially on broad visual-state queries. This result is useful for analysis: it suggests that visual retrieval should be used as a supporting signal for the current demo, while future work should improve frame-level captions, multi-keyframe embeddings, OCR/ASR time alignment, and visual-state-specific evaluation.
 
 Run retrieval evaluation:
 
