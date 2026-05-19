@@ -88,49 +88,38 @@ This supports the design choice that compound cooking queries should not be hand
 
 ## 5. Remaining Failure Cases
 
-The updated analyzer still misclassified three recipe-search queries:
+The updated analyzer initially misclassified three recipe-search queries:
 
 ```text
-김치볶음 영상 찾아줘
-두부김치볶음 영상 찾아줘
-어묵볶음 영상 찾아줘
+???? ?? ???
+?????? ?? ???
+???? ?? ???
 ```
 
-These were predicted as `compound_scene_search` because the rule-based analyzer treated `볶` as an action cue. In these examples, however, `볶음` is part of the dish name, and the user intent is video search.
+These were predicted as `compound_scene_search` because the rule-based analyzer treated `?` as an action cue. In these examples, however, `??` is part of the dish name, and the user intent is video search.
 
 The compound Top-K details also revealed two retrieval failure modes.
 
-First, recipe hints do not always fully dominate the video candidate ranking. For example:
+First, recipe hints do not always fully dominate the final scene ranking. For example:
 
 ```text
-감자조림 영상에서 간장 넣는 장면
-rank 1: 감자옹심이
-rank 2: 감자조림 요리
+???? ???? ?? ?? ??
+rank 1: ?????
+rank 2: ???? ??
 ```
 
-The correct video appeared at rank 2, which means the hint extraction worked but the ranking boost was not strict enough.
+The correct video appeared at rank 2, which means the hint extraction worked but the final scene merge was still dominated by scene-level score.
 
-Second, some cases matched the correct recipe video but ranked the wrong scene above the target moment. For example, in `돼지갈비찜 영상에서 간장 넣는 장면`, the correct `진간장` scenes appeared lower than a more general seasoning scene.
+Second, some cases matched the correct recipe video but ranked the wrong scene above the target moment. For example, in `????? ???? ?? ?? ??`, the correct `???` scenes appeared lower than a more general seasoning scene.
 
-## 6. Next Improvements
+## 6. Follow-up Patch
 
-The next iteration should focus on small, failure-driven improvements.
+The immediate follow-up patch targeted the failure cases above.
 
-- Treat dish-name suffixes such as `볶음`, `조림`, `찜`, `국`, `탕`, `찌개`, `전`, and `무침` as recipe-name cues when the query asks for a video.
-- Prioritize `video_search` when the query contains `영상 찾아줘`, unless it also contains a clear `영상에서 ... 장면` structure.
-- For compound search, split video candidates into two groups: `recipe_name_hint` matches first, semantic candidates second.
-- For compound ingredient-action queries, increase scene-stage text weight, for example from `0.65 / 0.35` to `0.80 / 0.20`.
-- Add an evaluation condition that removes manual `recipe_name` from search text to measure dependence on curated metadata.
-- Add a later condition using automatically inferred metadata from title, ASR, OCR, and scene captions.
-
-## 7. Follow-up Patch
-
-The immediate follow-up patch targets the failure cases above.
-
-- Recipe-search queries with dish-name suffixes such as `김치볶음 영상 찾아줘`, `두부김치볶음 영상 찾아줘`, and `어묵볶음 영상 찾아줘` should route to `video_search`.
-- Compound queries such as `김치볶음 영상에서 김치 넣는 장면` should still route to `compound_scene_search`.
-- Compound search should prioritize videos whose `recipe_name` matches `recipe_name_hint` before semantic-only candidates.
-- Compound ingredient/action scene search should use a stronger text-side weight because ingredients are often clearer in captions, ASR, or OCR than in raw frames.
+- Recipe-search queries with dish-name suffixes such as `???? ?? ???`, `?????? ?? ???`, and `???? ?? ???` route to `video_search`.
+- Compound queries such as `???? ???? ?? ?? ??` still route to `compound_scene_search`.
+- Compound search prioritizes videos whose `recipe_name` matches `recipe_name_hint` before semantic-only candidates.
+- Compound ingredient/action scene search uses a stronger text-side weight because ingredients are often clearer in captions, ASR, or OCR than in raw frames.
 
 Local rule-only analyzer validation on the 40-query evaluation template after this patch:
 
@@ -142,24 +131,42 @@ Local rule-only analyzer validation on the 40-query evaluation template after th
 | compound decomposition accuracy | 1.000 |
 | compound recipe hint accuracy | 1.000 |
 
-The next evaluation should compare:
+## 7. Rule vs LLM Analyzer Observation
 
-```text
-QUERY_ANALYZER_MODE=rule
-QUERY_ANALYZER_MODE=gemini
-```
+A follow-up LLM-first run was executed with `QUERY_ANALYZER_MODE=gemini`. Out of 40 evaluation queries, 20 were handled by Gemini and 20 fell back to the rule-based analyzer because of Gemini quota or temporary server errors such as `429 RESOURCE_EXHAUSTED` and `503 UNAVAILABLE`.
 
-The comparison should include both analyzer metrics and final unified retrieval metrics. The expected interpretation is not that LLM routing is always better, but that rule-based routing may be more stable for structured retrieval queries while LLM routing may be more useful for ambiguous, summary, or recommendation-style queries.
+Despite this mixed execution, analyzer accuracy remained 1.000 across intent, result type, scope, compound decomposition, and recipe hint extraction.
 
-## 8. Reporting Framing
+This suggests that the rule-based analyzer is not just an exception fallback. For structured retrieval queries such as recipe search, ingredient-action scene search, and compound video-plus-scene search, it is already a reliable routing component.
+
+Therefore, the preferred long-term analyzer policy is selective LLM routing:
+
+- structured retrieval queries are handled by the rule-based analyzer,
+- ambiguous or conversational queries are escalated to the LLM analyzer,
+- summary, recommendation, and answer-generation queries are routed to the LLM-based generation path,
+- the rule-based analyzer remains as fallback when the LLM fails because of quota, latency, or server errors.
+
+This finding reframes the LLM role. The LLM is not required for every retrieval query; it is most valuable when the query is ambiguous or asks for reasoning or generation beyond retrieval.
+
+## 8. Next Improvements
+
+The next iteration should focus on the remaining ranking and metadata-generalization issues.
+
+- In compound search, ensure scenes from `recipe_name_hint` matched videos remain prioritized in the final merge, not only in the video candidate stage.
+- Add ingredient lexical bonus for captions that explicitly contain the target ingredient, such as `??`, `???`, or `???`.
+- Add an evaluation condition that removes manual `recipe_name` from search text to measure dependence on curated metadata.
+- Add a later condition using automatically inferred metadata from title, ASR, OCR, and scene captions.
+
+## 9. Reporting Framing
 
 The current result should be described as an iterative evaluation process:
 
 ```text
 Initial evaluation showed that unified retrieval is especially useful for compound cooking queries.
 After inspecting query-level Top-K failures, the analyzer was upgraded with query decomposition and recipe hints.
-This improved compound Recall@1 and MRR while keeping Recall@5 stable.
-Remaining failures point to dish-name/action ambiguity and stricter recipe candidate prioritization.
+Rule-only and LLM-first evaluations both reached perfect analyzer accuracy on the structured 40-query set.
+The LLM-first run also showed why selective LLM routing is preferable: Gemini handled part of the workload, but rule fallback preserved stability under quota and server errors.
+Remaining failures now point less to query understanding and more to compound scene merge/reranking and metadata generalization.
 ```
 
 This framing is stronger than reporting a single metric table because it shows how evaluation directly informed system design.
