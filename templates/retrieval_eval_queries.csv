@@ -1,1 +1,1 @@
-query,query_type,expected_intent,expected_result_type,positive_segments,positive_video_ids,target_video_id,notes
+query,query_type,expected_intent,expected_result_type,eval_group,positive_segments,positive_video_ids,target_video_id,notes

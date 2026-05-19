@@ -14,6 +14,7 @@ SPEC_COLUMNS = [
     "query_type",
     "expected_intent",
     "expected_result_type",
+    "eval_group",
     "recipe_keywords",
     "scene_keywords",
     "target_video_id",
@@ -25,6 +26,7 @@ OUTPUT_COLUMNS = [
     "query_type",
     "expected_intent",
     "expected_result_type",
+    "eval_group",
     "positive_segments",
     "positive_video_ids",
     "target_video_id",
@@ -36,6 +38,7 @@ OUTPUT_COLUMNS = [
 TEXT_FIELDS = ["recipe_name", "title_text", "asr_text", "ocr_text", "scene_caption", "caption"]
 RECIPE_TEXT_FIELDS = ["recipe_name", "title_text", "caption"]
 SCENE_TEXT_FIELDS = ["asr_text", "ocr_text", "scene_caption", "caption"]
+BROAD_QUERY_KEYWORDS = {"넣", "담", "섞", "볶", "끓", "굽", "올리", "붓"}
 INGREDIENT_KEYWORDS = [
     "대파",
     "고추장",
@@ -87,6 +90,8 @@ VISUAL_QUERY_LABELS = {
 
 def load_query_specs(path: str | Path) -> pd.DataFrame:
     specs = pd.read_csv(path, encoding="utf-8-sig").fillna("")
+    if "eval_group" not in specs.columns:
+        specs["eval_group"] = specs["query_type"].apply(default_eval_group)
     missing = [column for column in SPEC_COLUMNS if column not in specs.columns]
     if missing:
         raise ValueError(f"Query spec missing columns: {missing}")
@@ -166,6 +171,23 @@ def _scene_query_for_keyword(keyword: str) -> str:
     return f"{keyword} 장면"
 
 
+def default_eval_group(query_type: str) -> str:
+    return "secondary" if str(query_type) == "visual_state" else "main"
+
+
+def _is_broad_query(query_type: str, scene_keyword: str) -> bool:
+    if query_type == "visual_state":
+        return True
+    return scene_keyword in BROAD_QUERY_KEYWORDS
+
+
+def _note_for(query_type: str, scene_keyword: str, base_note: str) -> str:
+    notes = [base_note]
+    if _is_broad_query(query_type, scene_keyword):
+        notes.append("broad query / review or exclude from main metrics")
+    return " ".join(note for note in notes if note).strip()
+
+
 def build_query_specs_from_segments(
     segments: pd.DataFrame,
     recipe_count: int = 8,
@@ -183,6 +205,7 @@ def build_query_specs_from_segments(
                 "query_type": "recipe",
                 "expected_intent": "video_search",
                 "expected_result_type": "video",
+                "eval_group": "main",
                 "recipe_keywords": recipe,
                 "scene_keywords": "",
                 "target_video_id": "",
@@ -209,10 +232,11 @@ def build_query_specs_from_segments(
                 "query_type": "ingredient_action",
                 "expected_intent": "scene_search",
                 "expected_result_type": "scene",
+                "eval_group": "main",
                 "recipe_keywords": "",
                 "scene_keywords": keyword,
                 "target_video_id": "",
-                "notes": "caption/metadata 키워드 기반 자동 생성",
+                "notes": _note_for("ingredient_action", keyword, "caption/metadata 키워드 기반 자동 생성"),
             }
         )
 
@@ -223,10 +247,11 @@ def build_query_specs_from_segments(
                 "query_type": "visual_state",
                 "expected_intent": "scene_search",
                 "expected_result_type": "scene",
+                "eval_group": "secondary",
                 "recipe_keywords": "",
                 "scene_keywords": keyword,
                 "target_video_id": "",
-                "notes": "시각 상태 키워드 기반 자동 생성. 프레임 검수 필요",
+                "notes": _note_for("visual_state", keyword, "시각 상태 키워드 기반 자동 생성. 프레임 검수 필요"),
             }
         )
 
@@ -247,6 +272,7 @@ def build_query_specs_from_segments(
                 "query_type": "compound",
                 "expected_intent": "compound_scene_search",
                 "expected_result_type": "compound",
+                "eval_group": "main",
                 "recipe_keywords": recipe,
                 "scene_keywords": keyword,
                 "target_video_id": "",
@@ -352,6 +378,7 @@ def build_retrieval_eval_template(
                 "query_type": str(spec.get("query_type", "")),
                 "expected_intent": str(spec.get("expected_intent", "")),
                 "expected_result_type": str(spec.get("expected_result_type", "")),
+                "eval_group": str(spec.get("eval_group", "")) or default_eval_group(str(spec.get("query_type", ""))),
                 "positive_segments": json.dumps(positive_segments, ensure_ascii=False),
                 "positive_video_ids": json.dumps(positive_video_ids, ensure_ascii=False),
                 "target_video_id": target_video_id,

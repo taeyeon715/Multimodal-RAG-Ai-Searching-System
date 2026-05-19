@@ -31,6 +31,7 @@ def test_build_retrieval_eval_template_matches_scene_keywords():
                 "query_type": "compound",
                 "expected_intent": "compound_scene_search",
                 "expected_result_type": "compound",
+                "eval_group": "main",
                 "recipe_keywords": "김치찌개",
                 "scene_keywords": "대파+넣",
                 "target_video_id": "",
@@ -65,6 +66,7 @@ def test_visual_state_query_requires_review():
                 "query_type": "visual_state",
                 "expected_intent": "scene_search",
                 "expected_result_type": "scene",
+                "eval_group": "secondary",
                 "recipe_keywords": "",
                 "scene_keywords": "익",
                 "target_video_id": "",
@@ -77,6 +79,7 @@ def test_visual_state_query_requires_review():
 
     assert bool(result.iloc[0]["needs_review"]) is True
     assert "Visual-state query" in result.iloc[0]["notes"]
+    assert result.iloc[0]["eval_group"] == "secondary"
 
 
 def test_build_query_specs_from_segments_uses_actual_recipes_and_captions():
@@ -110,6 +113,8 @@ def test_build_query_specs_from_segments_uses_actual_recipes_and_captions():
     assert "김치찌개 영상 찾아줘" in specs["query"].tolist()
     assert any("대파" in query for query in specs["query"].tolist())
     assert set(specs["query_type"]) >= {"recipe", "ingredient_action", "compound"}
+    assert set(specs[specs["query_type"] == "visual_state"]["eval_group"]) == {"secondary"}
+    assert set(specs[specs["query_type"] != "visual_state"]["eval_group"]) == {"main"}
 
 
 def test_load_segments_joins_recipe_name_from_urls(tmp_path: Path):

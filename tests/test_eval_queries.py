@@ -3,7 +3,14 @@ from types import SimpleNamespace
 
 from src.eval.analyzer_eval import evaluate_analyzer, expected_result_type
 from src.eval import run_eval
-from src.eval.run_eval import evaluate_queries, evaluate_queries_by_type, load_eval_queries, validate_eval_queries
+from src.eval.run_eval import (
+    evaluate_queries,
+    evaluate_queries_by_group,
+    evaluate_queries_by_type,
+    export_query_topk_details,
+    load_eval_queries,
+    validate_eval_queries,
+)
 
 
 def test_eval_query_template_loads():
@@ -22,6 +29,7 @@ def test_retrieval_eval_template_has_expected_columns():
         "positive_segments",
         "positive_video_ids",
         "target_video_id",
+        "eval_group",
         "notes",
     } <= set(queries.columns)
 
@@ -123,3 +131,88 @@ def test_evaluate_queries_by_type_adds_group_rows(monkeypatch):
 
     assert [row["query_type"] for row in rows] == ["overall", "ingredient_action"]
     assert rows[1]["recall@1"] == 1.0
+
+
+def test_evaluate_queries_by_group_splits_main_and_secondary(monkeypatch):
+    df = pd.DataFrame(
+        [
+            {
+                "query": "대파 넣는 장면",
+                "query_type": "ingredient_action",
+                "expected_intent": "scene_search",
+                "expected_result_type": "scene",
+                "eval_group": "main",
+                "positive_segments": '[{"video_id": "short_001", "start_time": 10, "end_time": 12}]',
+                "positive_video_ids": "",
+                "target_video_id": "",
+                "notes": "",
+            },
+            {
+                "query": "노릇하게 익은 장면",
+                "query_type": "visual_state",
+                "expected_intent": "scene_search",
+                "expected_result_type": "scene",
+                "eval_group": "secondary",
+                "positive_segments": '[{"video_id": "short_002", "start_time": 3, "end_time": 4}]',
+                "positive_video_ids": "",
+                "target_video_id": "",
+                "notes": "",
+            },
+        ]
+    )
+
+    monkeypatch.setattr(
+        run_eval,
+        "_search_results_for_mode",
+        lambda *args, **kwargs: [
+            SimpleNamespace(payload={"video_id": "short_001", "start_time": 10, "end_time": 12}, score=0.9)
+        ],
+    )
+
+    rows = evaluate_queries_by_group(df, None, None, None, "text-only")
+    labels = {(row["eval_group"], row["query_type"]) for row in rows}
+
+    assert ("all", "overall") in labels
+    assert ("main", "main_overall") in labels
+    assert ("secondary", "overall") in labels
+
+
+def test_export_query_topk_details(monkeypatch):
+    df = pd.DataFrame(
+        [
+            {
+                "query": "대파 넣는 장면",
+                "query_type": "ingredient_action",
+                "expected_intent": "scene_search",
+                "expected_result_type": "scene",
+                "eval_group": "main",
+                "positive_segments": '[{"video_id": "short_001", "start_time": 10, "end_time": 12}]',
+                "positive_video_ids": "",
+                "target_video_id": "",
+                "notes": "",
+            }
+        ]
+    )
+
+    monkeypatch.setattr(
+        run_eval,
+        "_search_results_for_mode",
+        lambda *args, **kwargs: [
+            SimpleNamespace(
+                payload={
+                    "video_id": "short_001",
+                    "recipe_name": "황태국",
+                    "start_time": 10,
+                    "end_time": 12,
+                    "caption": "대파를 넣습니다",
+                },
+                score=0.9,
+            )
+        ],
+    )
+
+    details = export_query_topk_details(df, None, None, None, modes=["text-only"], top_k=1)
+
+    assert len(details) == 1
+    assert bool(details.iloc[0]["video_hit"]) is True
+    assert details.iloc[0]["best_iou"] == 1.0

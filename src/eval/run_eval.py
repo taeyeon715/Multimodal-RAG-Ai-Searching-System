@@ -24,6 +24,7 @@ REQUIRED_QUERY_COLUMNS = [
 OPTIONAL_QUERY_COLUMNS = {
     "positive_video_ids": "",
     "target_video_id": "",
+    "eval_group": "",
     "notes": "",
 }
 
@@ -39,8 +40,16 @@ def load_eval_queries(path: str | Path) -> pd.DataFrame:
     for column, default in OPTIONAL_QUERY_COLUMNS.items():
         if column not in queries.columns:
             queries[column] = default
+    queries["eval_group"] = queries.apply(_resolve_eval_group, axis=1)
     validate_eval_queries(queries)
     return queries
+
+
+def _resolve_eval_group(row: pd.Series) -> str:
+    value = str(row.get("eval_group", "") or "").strip()
+    if value:
+        return value
+    return "secondary" if str(row.get("query_type", "")) == "visual_state" else "main"
 
 
 def validate_eval_queries(queries: pd.DataFrame) -> None:
@@ -219,6 +228,90 @@ def evaluate_queries_by_type(
     return rows
 
 
+def evaluate_queries_by_group(
+    queries: pd.DataFrame,
+    client: Any,
+    bge: Any,
+    siglip: Any,
+    mode: str,
+    collection_name: str = COLLECTION_NAME,
+    top_k: int = 5,
+    iou_threshold: float = 0.3,
+) -> list[dict[str, float | str]]:
+    rows: list[dict[str, float | str]] = []
+    for group_name, group_df in [
+        ("all", queries),
+        ("main", queries[queries["eval_group"] == "main"]),
+        ("secondary", queries[queries["eval_group"] == "secondary"]),
+    ]:
+        if group_df.empty:
+            continue
+        for metrics in evaluate_queries_by_type(group_df, client, bge, siglip, mode, collection_name, top_k, iou_threshold):
+            metrics["eval_group"] = group_name
+            if group_name == "main" and metrics["query_type"] == "overall":
+                metrics["query_type"] = "main_overall"
+            rows.append(metrics)
+    return rows
+
+
+def _best_iou_for_result(result: Any, positives: list[TimeRange]) -> float:
+    pred = _candidate_range(result)
+    ious = [temporal_iou(pred, gold) for gold in positives]
+    return max(ious) if ious else 0.0
+
+
+def _score_fields(result: Any) -> dict[str, float]:
+    return {
+        "score": float(getattr(result, "score", 0.0) or 0.0),
+        "text_score": float(getattr(result, "text_score", 0.0) or 0.0),
+        "image_score": float(getattr(result, "image_score", 0.0) or 0.0),
+        "hybrid_score": float(getattr(result, "hybrid_score", getattr(result, "score", 0.0)) or 0.0),
+    }
+
+
+def export_query_topk_details(
+    queries: pd.DataFrame,
+    client: Any,
+    bge: Any,
+    siglip: Any,
+    modes: list[str] | None = None,
+    collection_name: str = COLLECTION_NAME,
+    top_k: int = 5,
+) -> pd.DataFrame:
+    modes = modes or ["text-only", "image-only", "hybrid", "unified"]
+    rows: list[dict[str, Any]] = []
+    for _, row in queries.iterrows():
+        positives = _load_positive_segments(row["positive_segments"])
+        positive_video_ids = _load_positive_video_ids(row.get("positive_video_ids", ""), positives)
+        for mode in modes:
+            results = _search_results_for_mode(row, client, bge, siglip, mode, collection_name, top_k)[:top_k]
+            for rank, result in enumerate(results, start=1):
+                payload = dict(getattr(result, "payload", None) or {})
+                video_id = _candidate_video_id(result)
+                scores = _score_fields(result)
+                rows.append(
+                    {
+                        "query": row["query"],
+                        "query_type": row["query_type"],
+                        "eval_group": row.get("eval_group", ""),
+                        "mode": mode,
+                        "rank": rank,
+                        "video_id": video_id,
+                        "recipe_name": getattr(result, "recipe_name", payload.get("recipe_name", "")),
+                        "start_time": payload.get("start_time", ""),
+                        "end_time": payload.get("end_time", ""),
+                        "caption": payload.get("caption", ""),
+                        "score": scores["score"],
+                        "text_score": scores["text_score"],
+                        "image_score": scores["image_score"],
+                        "hybrid_score": scores["hybrid_score"],
+                        "video_hit": video_id in positive_video_ids if positive_video_ids else False,
+                        "best_iou": 0.0 if _is_video_eval(row) else _best_iou_for_result(result, positives),
+                    }
+                )
+    return pd.DataFrame(rows)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Evaluate search pipeline")
     parser.add_argument("--queries", required=True, help="Path to evaluation query CSV or Parquet")
@@ -227,6 +320,7 @@ def main() -> None:
     parser.add_argument("--top-k", type=int, default=5)
     parser.add_argument("--modes", nargs="+", default=["text-only", "image-only", "hybrid", "unified"])
     parser.add_argument("--output-csv", default="")
+    parser.add_argument("--output-topk-csv", default="")
     args = parser.parse_args()
 
     from src.index.qdrant_client import get_qdrant_client
@@ -239,12 +333,16 @@ def main() -> None:
     siglip = SigLIPEncoder(adapter_path=args.adapter_path)
     rows = []
     for mode in args.modes:
-        rows.extend(evaluate_queries_by_type(queries, client, bge, siglip, mode, args.collection, args.top_k))
+        rows.extend(evaluate_queries_by_group(queries, client, bge, siglip, mode, args.collection, args.top_k))
     result_df = pd.DataFrame(rows)
     print(result_df.to_string(index=False))
     if args.output_csv:
         Path(args.output_csv).parent.mkdir(parents=True, exist_ok=True)
         result_df.to_csv(args.output_csv, index=False, encoding="utf-8-sig")
+    if args.output_topk_csv:
+        topk_df = export_query_topk_details(queries, client, bge, siglip, args.modes, args.collection, args.top_k)
+        Path(args.output_topk_csv).parent.mkdir(parents=True, exist_ok=True)
+        topk_df.to_csv(args.output_topk_csv, index=False, encoding="utf-8-sig")
 
 
 if __name__ == "__main__":

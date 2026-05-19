@@ -182,6 +182,11 @@ python -m src.eval.build_retrieval_eval_template \
 
 The generated file includes all columns from `templates/retrieval_eval_queries.csv`, plus review helpers such as `auto_match_count` and `needs_review`. It uses `positive_segments` for scene-level evaluation and `positive_video_ids` for video-level evaluation.
 
+The evaluation CSV also includes `eval_group`:
+
+- `main`: recipe, ingredient/action, cooking-process, and compound queries used for headline retrieval scores.
+- `secondary`: visual-state queries used as a separate stress-test for fine-grained visual retrieval.
+
 Retrieval metrics:
 
 - Recall@K
@@ -195,13 +200,16 @@ The main comparison is:
 text-only vs image-only vs hybrid vs unified
 ```
 
+Report `main_overall` as the primary user-facing retrieval score. Use `secondary` results to discuss visual-state limitations and future improvements.
+
 Run retrieval evaluation:
 
 ```bash
 python -m src.eval.run_eval \
   --queries data/eval/retrieval_eval_queries_draft.csv \
   --adapter-path /path/to/siglip2_lora_qv_r16_best \
-  --output-csv data/eval/retrieval_eval_results.csv
+  --output-csv data/eval/retrieval_eval_results.csv \
+  --output-topk-csv data/eval/query_topk_details.csv
 ```
 
 Run Query Analyzer evaluation:
