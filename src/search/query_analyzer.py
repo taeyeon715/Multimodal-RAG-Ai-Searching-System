@@ -126,6 +126,14 @@ SUMMARY_TERMS = (
 )
 IN_VIDEO_TERMS = ("\uc774 \uc601\uc0c1", "\uc548\uc5d0\uc11c", "\uc601\uc0c1\uc5d0\uc11c", "video_id", "short_")
 AMBIGUOUS_CONTEXT_TERMS = ("\uadf8 \uc7a5\uba74", "\uc544\uae4c", "\uadf8\uac70", "\uc774\uac70")
+DISH_NAME_SUFFIXES = ("\ubcf6\uc74c", "\uc870\ub9bc", "\ucc1c", "\uad6d", "\ud0d5", "\ucc0c\uac1c", "\uc804", "\ubb34\uce68")
+VIDEO_SEARCH_PATTERNS = (
+    r"(\uc601\uc0c1|\uc1fc\uce20|\ub808\uc2dc\ud53c)\s*(\ucc3e\uc544\uc918|\ucc3e\uc544|\ubcf4\uc5ec\uc918|\uac80\uc0c9)",
+    r"(\uc601\uc0c1|\uc1fc\uce20|\ub808\uc2dc\ud53c)$",
+)
+EXPLICIT_COMPOUND_PATTERNS = (
+    r"(\uc601\uc0c1|\uc1fc\uce20|\ub808\uc2dc\ud53c)\s*(\uc5d0\uc11c|\uc548\uc5d0\uc11c).+(\uc7a5\uba74|\ubd80\ubd84|\ub123|\ubcf6|\ub053|\uad7d|\uc644\uc131)",
+)
 
 VIDEO_QUERY_CLEANUP_RE = re.compile(r"(\uc601\uc0c1|\uc1fc\uce20|\ub808\uc2dc\ud53c|\ucc3e\uc544\uc918|\ucc3e\uc544|\ubcf4\uc5ec\uc918|\ubcf4\uc5ec\uc918\.?)")
 
@@ -158,6 +166,24 @@ def _contains_any(query: str, terms: tuple[str, ...]) -> bool:
     return any(term in query for term in terms)
 
 
+def _matches_any_pattern(query: str, patterns: tuple[str, ...]) -> bool:
+    return any(re.search(pattern, query) for pattern in patterns)
+
+
+def _is_video_search_request(query: str) -> bool:
+    return _matches_any_pattern(query, VIDEO_SEARCH_PATTERNS)
+
+
+def _has_explicit_compound_structure(query: str) -> bool:
+    return _matches_any_pattern(query, EXPLICIT_COMPOUND_PATTERNS)
+
+
+def _has_dish_name_suffix_near_video(query: str) -> bool:
+    compact = re.sub(r"\s+", "", query)
+    video_tokens = ("\uc601\uc0c1", "\uc1fc\uce20", "\ub808\uc2dc\ud53c")
+    return any(f"{suffix}{token}" in compact for suffix in DISH_NAME_SUFFIXES for token in video_tokens)
+
+
 def _split_compound_query(query: str) -> tuple[str, str]:
     for marker in ("\uc5d0\uc11c", "\uc548\uc5d0\uc11c"):
         if marker in query:
@@ -172,12 +198,35 @@ def _recipe_hint_from_video_query(video_query: str) -> str:
     return cleaned
 
 
+def _query_type_for_scene_text(text: str) -> QueryType:
+    has_visual_terms = _contains_any(text, VISUAL_TERMS)
+    has_state_visual_terms = _contains_any(text, STATE_VISUAL_TERMS)
+    has_timing_terms = _contains_any(text, TIMING_TERMS)
+    has_process_terms = _contains_any(text, PROCESS_TERMS)
+    has_scene_terms = _contains_any(text, SCENE_TERMS)
+    if has_timing_terms:
+        return "timing"
+    if has_state_visual_terms:
+        return "visual_state"
+    if has_process_terms:
+        return "cooking_process"
+    if has_visual_terms and not has_scene_terms:
+        return "visual_state"
+    return "ingredient_action"
+
+
 def rule_based_analyze(query: str, optional_video_id: str | None = None, reason: str = "") -> QueryPlan:
     normalized = query.strip()
     has_video_id = bool(optional_video_id) or bool(re.search(r"short_\d+", normalized))
     wants_summary = _contains_any(normalized, SUMMARY_TERMS) and not _contains_any(normalized, SCENE_TERMS)
     has_video_terms = _contains_any(normalized, VIDEO_TERMS)
     has_scene_terms = _contains_any(normalized, SCENE_TERMS)
+    has_video_search_request = _is_video_search_request(normalized)
+    has_explicit_compound = _has_explicit_compound_structure(normalized)
+    has_dish_name_suffix_near_video = _has_dish_name_suffix_near_video(normalized)
+    has_scene_intent_terms = has_scene_terms and not (
+        has_video_search_request and not has_explicit_compound and has_dish_name_suffix_near_video
+    )
     has_in_video_terms = has_video_id or _contains_any(normalized, IN_VIDEO_TERMS)
     has_ambiguous_context = _contains_any(normalized, AMBIGUOUS_CONTEXT_TERMS)
     has_visual_terms = _contains_any(normalized, VISUAL_TERMS)
@@ -190,28 +239,30 @@ def rule_based_analyze(query: str, optional_video_id: str | None = None, reason:
         query_type = "summary"
     elif has_timing_terms:
         query_type = "timing"
+    elif has_video_search_request and not has_explicit_compound:
+        query_type = "recipe"
     elif has_state_visual_terms:
         query_type = "visual_state"
     elif has_process_terms:
         query_type = "cooking_process"
-    elif has_visual_terms and not has_scene_terms:
+    elif has_visual_terms and not has_scene_intent_terms:
         query_type = "visual_state"
-    elif has_video_terms and not has_scene_terms:
+    elif has_video_terms and not has_scene_intent_terms:
         query_type = "recipe"
 
     if wants_summary:
         intent: Intent = "summary"
         scope: Scope = "video_id" if has_in_video_terms else "global"
         video_query, scene_query = _split_compound_query(normalized)
-    elif has_video_terms and has_scene_terms:
+    elif has_video_terms and has_scene_intent_terms and has_explicit_compound:
         intent = "compound_scene_search"
         scope = "video_id" if has_video_id else "video_candidate"
         video_query, scene_query = _split_compound_query(normalized)
-    elif (has_in_video_terms or has_ambiguous_context) and has_scene_terms:
+    elif (has_in_video_terms or has_ambiguous_context) and has_scene_intent_terms:
         intent = "in_video_search"
         scope = "video_id" if has_video_id else "video_candidate"
         video_query, scene_query = _split_compound_query(normalized)
-    elif has_video_terms and not has_scene_terms:
+    elif has_video_terms and not has_explicit_compound:
         intent = "video_search"
         scope = "global"
         video_query, scene_query = normalized, normalized
@@ -224,6 +275,8 @@ def rule_based_analyze(query: str, optional_video_id: str | None = None, reason:
         scene_query = normalized
     if not video_query and intent in {"video_search", "compound_scene_search"}:
         video_query = normalized
+    if intent == "compound_scene_search":
+        query_type = _query_type_for_scene_text(scene_query)
     recipe_name_hint = _recipe_hint_from_video_query(video_query) if video_query else ""
 
     return QueryPlan(
@@ -374,10 +427,15 @@ Rules:
 - For compound_scene_search, split the named recipe/video part into video_query and the target moment into scene_query.
 - Set recipe_name_hint to only the recipe or dish name when one is mentioned, without words like 영상, 쇼츠, 레시피, 찾아줘.
 - Use confidence between 0 and 1 and include a short reason.
+- If a query says "영상 찾아줘", "쇼츠 찾아줘", or "레시피 찾아줘", prefer video_search unless it clearly says "영상에서 ... 장면/부분".
+- Dish names that contain action-like suffixes such as 볶음, 조림, 찜, 국, 탕, 찌개, 전, or 무침 are still recipe/video queries when the user asks for a video.
 
 Examples:
 User query: 김치찌개 영상 찾아줘
 JSON: {{"intent":"video_search","scope":"global","video_query":"김치찌개 영상","scene_query":"김치찌개 영상","query_type":"recipe","weights":{{"text":0.75,"image":0.25}},"needs_generation":false,"generation_task":null,"confidence":0.9,"reason":"The user is asking for a recipe video.","recipe_name_hint":"김치찌개"}}
+
+User query: 김치볶음 영상 찾아줘
+JSON: {{"intent":"video_search","scope":"global","video_query":"김치볶음 영상","scene_query":"김치볶음 영상","query_type":"recipe","weights":{{"text":0.75,"image":0.25}},"needs_generation":false,"generation_task":null,"confidence":0.9,"reason":"볶음 is part of the dish name and the user asks for a video.","recipe_name_hint":"김치볶음"}}
 
 User query: 대파 넣는 장면
 JSON: {{"intent":"scene_search","scope":"global","video_query":"","scene_query":"대파 넣는 장면","query_type":"ingredient_action","weights":{{"text":0.65,"image":0.35}},"needs_generation":false,"generation_task":null,"confidence":0.9,"reason":"The user is asking for an ingredient-action moment.","recipe_name_hint":""}}

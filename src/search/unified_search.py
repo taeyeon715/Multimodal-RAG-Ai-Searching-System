@@ -22,6 +22,7 @@ class VideoCandidate:
     score: float
     scene_count: int = 1
     youtube_url: str = ""
+    recipe_match_score: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -62,6 +63,7 @@ def _video_candidates_from_results(
     results: list[Any],
     limit: int = 5,
     recipe_name_hint: str = "",
+    prioritize_recipe_match: bool = False,
 ) -> list[VideoCandidate]:
     grouped: dict[str, VideoCandidate] = {}
     for item in results:
@@ -79,12 +81,23 @@ def _video_candidates_from_results(
                 score=score,
                 scene_count=1,
                 youtube_url=str(payload.get("youtube_url", "")),
+                recipe_match_score=_recipe_match_boost(recipe_name, recipe_name_hint),
             )
         else:
             current.score = max(current.score, score)
             current.scene_count += 1
+            current.recipe_match_score = max(
+                current.recipe_match_score,
+                _recipe_match_boost(recipe_name, recipe_name_hint),
+            )
             if not current.youtube_url:
                 current.youtube_url = str(payload.get("youtube_url", ""))
+    if prioritize_recipe_match and recipe_name_hint:
+        return sorted(
+            grouped.values(),
+            key=lambda item: (item.recipe_match_score > 0, item.recipe_match_score, item.score),
+            reverse=True,
+        )[:limit]
     return sorted(grouped.values(), key=lambda item: item.score, reverse=True)[:limit]
 
 
@@ -131,6 +144,12 @@ def _merge_scene_results(groups: list[list[ScoredCandidate]], top_k: int) -> lis
         merged.extend(group)
     merged.sort(key=lambda item: item.hybrid_score, reverse=True)
     return dedup_adjacent(merged, top_k=top_k)
+
+
+def _scene_weights_for_plan(plan: QueryPlan) -> tuple[float, float]:
+    if plan.intent == "compound_scene_search" and plan.query_type == "ingredient_action":
+        return 0.8, 0.2
+    return plan.weights.text, plan.weights.image
 
 
 def _top_score(scenes: list[ScoredCandidate], videos: list[VideoCandidate]) -> float:
@@ -191,6 +210,7 @@ def unified_search(
 ) -> UnifiedSearchResult:
     plan = analyze_query(query, optional_video_id)
     weights = plan.weights
+    scene_alpha, scene_beta = _scene_weights_for_plan(plan)
     scene_query = plan.scene_query or query
     video_filter = optional_video_id.strip() if optional_video_id else None
 
@@ -202,8 +222,8 @@ def unified_search(
             scene_query,
             collection_name,
             top_k=top_k,
-            alpha=weights.text,
-            beta=weights.image,
+            alpha=scene_alpha,
+            beta=scene_beta,
             video_id=video_filter,
         )
         videos = _video_candidates_from_scenes(scenes)
@@ -227,7 +247,12 @@ def unified_search(
 
     if plan.intent == "compound_scene_search" and plan.scope == "video_candidate":
         raw_videos = text_search(client, bge, plan.video_query or query, collection_name, top_n=30)
-        videos = _video_candidates_from_results(raw_videos, limit=3, recipe_name_hint=plan.recipe_name_hint)
+        videos = _video_candidates_from_results(
+            raw_videos,
+            limit=3,
+            recipe_name_hint=plan.recipe_name_hint,
+            prioritize_recipe_match=True,
+        )
         scene_groups = [
             hybrid_search(
                 client,
@@ -236,8 +261,8 @@ def unified_search(
                 scene_query,
                 collection_name,
                 top_k=top_k,
-                alpha=weights.text,
-                beta=weights.image,
+                alpha=scene_alpha,
+                beta=scene_beta,
                 video_id=video.video_id,
             )
             for video in videos

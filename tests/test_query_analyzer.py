@@ -8,6 +8,18 @@ def test_rule_analyzer_video_search():
     assert plan.weights.text > plan.weights.image
 
 
+def test_rule_analyzer_dish_suffix_video_searches():
+    for query in [
+        "\uae40\uce58\ubcf6\uc74c \uc601\uc0c1 \ucc3e\uc544\uc918",
+        "\ub450\ubd80\uae40\uce58\ubcf6\uc74c \uc601\uc0c1 \ucc3e\uc544\uc918",
+        "\uc5b4\ubb35\ubcf6\uc74c \uc601\uc0c1 \ucc3e\uc544\uc918",
+    ]:
+        plan = rule_based_analyze(query)
+        assert plan.intent == "video_search"
+        assert plan.query_type == "recipe"
+        assert plan.recipe_name_hint
+
+
 def test_rule_analyzer_scene_search():
     plan = rule_based_analyze("\ub300\ud30c \ub123\ub294 \uc7a5\uba74")
     assert plan.intent == "scene_search"
@@ -22,6 +34,14 @@ def test_rule_analyzer_compound_scene_search():
     assert "\uae40\uce58\ucc0c\uac1c" in plan.video_query
     assert "\ub300\ud30c" in plan.scene_query
     assert plan.recipe_name_hint == "\uae40\uce58\ucc0c\uac1c"
+
+
+def test_rule_analyzer_dish_suffix_compound_search():
+    plan = rule_based_analyze("\uae40\uce58\ubcf6\uc74c \uc601\uc0c1\uc5d0\uc11c \uae40\uce58 \ub123\ub294 \uc7a5\uba74")
+    assert plan.intent == "compound_scene_search"
+    assert plan.scope == "video_candidate"
+    assert plan.recipe_name_hint == "\uae40\uce58\ubcf6\uc74c"
+    assert "\uae40\uce58 \ub123" in plan.scene_query
 
 
 def test_rule_analyzer_summary():

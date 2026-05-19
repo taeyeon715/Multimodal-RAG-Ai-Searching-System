@@ -123,7 +123,35 @@ The next iteration should focus on small, failure-driven improvements.
 - Add an evaluation condition that removes manual `recipe_name` from search text to measure dependence on curated metadata.
 - Add a later condition using automatically inferred metadata from title, ASR, OCR, and scene captions.
 
-## 7. Reporting Framing
+## 7. Follow-up Patch
+
+The immediate follow-up patch targets the failure cases above.
+
+- Recipe-search queries with dish-name suffixes such as `김치볶음 영상 찾아줘`, `두부김치볶음 영상 찾아줘`, and `어묵볶음 영상 찾아줘` should route to `video_search`.
+- Compound queries such as `김치볶음 영상에서 김치 넣는 장면` should still route to `compound_scene_search`.
+- Compound search should prioritize videos whose `recipe_name` matches `recipe_name_hint` before semantic-only candidates.
+- Compound ingredient/action scene search should use a stronger text-side weight because ingredients are often clearer in captions, ASR, or OCR than in raw frames.
+
+Local rule-only analyzer validation on the 40-query evaluation template after this patch:
+
+| Metric | Value |
+| --- | ---: |
+| intent accuracy | 1.000 |
+| result type accuracy | 1.000 |
+| scope accuracy | 1.000 |
+| compound decomposition accuracy | 1.000 |
+| compound recipe hint accuracy | 1.000 |
+
+The next evaluation should compare:
+
+```text
+QUERY_ANALYZER_MODE=rule
+QUERY_ANALYZER_MODE=gemini
+```
+
+The comparison should include both analyzer metrics and final unified retrieval metrics. The expected interpretation is not that LLM routing is always better, but that rule-based routing may be more stable for structured retrieval queries while LLM routing may be more useful for ambiguous, summary, or recommendation-style queries.
+
+## 8. Reporting Framing
 
 The current result should be described as an iterative evaluation process:
 
