@@ -91,34 +91,35 @@ This supports the design choice that compound cooking queries should not be hand
 The updated analyzer initially misclassified three recipe-search queries:
 
 ```text
-???? ?? ???
-?????? ?? ???
-???? ?? ???
+김치볶음 영상 찾아줘
+두부김치볶음 영상 찾아줘
+어묵볶음 영상 찾아줘
 ```
 
-These were predicted as `compound_scene_search` because the rule-based analyzer treated `?` as an action cue. In these examples, however, `??` is part of the dish name, and the user intent is video search.
+These were predicted as `compound_scene_search` because the rule-based analyzer treated `볶` as an action cue. In these examples, however, `볶음` is part of the dish name, and the user intent is video search.
 
 The compound Top-K details also revealed two retrieval failure modes.
 
 First, recipe hints do not always fully dominate the final scene ranking. For example:
 
 ```text
-???? ???? ?? ?? ??
-rank 1: ?????
-rank 2: ???? ??
+감자조림 영상에서 간장 넣는 장면
+rank 1: 감자옹심이
+rank 2: 감자조림 요리
 ```
 
 The correct video appeared at rank 2, which means the hint extraction worked but the final scene merge was still dominated by scene-level score.
 
-Second, some cases matched the correct recipe video but ranked the wrong scene above the target moment. For example, in `????? ???? ?? ?? ??`, the correct `???` scenes appeared lower than a more general seasoning scene.
+Second, some cases matched the correct recipe video but ranked the wrong scene above the target moment. For example, in `돼지갈비찜 영상에서 간장 넣는 장면`, the correct `진간장` scenes appeared lower than a more general seasoning scene.
 
 ## 6. Follow-up Patch
 
 The immediate follow-up patch targeted the failure cases above.
 
-- Recipe-search queries with dish-name suffixes such as `???? ?? ???`, `?????? ?? ???`, and `???? ?? ???` route to `video_search`.
-- Compound queries such as `???? ???? ?? ?? ??` still route to `compound_scene_search`.
+- Recipe-search queries with dish-name suffixes such as `김치볶음 영상 찾아줘`, `두부김치볶음 영상 찾아줘`, and `어묵볶음 영상 찾아줘` route to `video_search`.
+- Compound queries such as `김치볶음 영상에서 김치 넣는 장면` still route to `compound_scene_search`.
 - Compound search prioritizes videos whose `recipe_name` matches `recipe_name_hint` before semantic-only candidates.
+- Compound scene merge also keeps scenes from `recipe_name_hint` matched videos ahead of semantic-only video scenes.
 - Compound ingredient/action scene search uses a stronger text-side weight because ingredients are often clearer in captions, ASR, or OCR than in raw frames.
 
 Local rule-only analyzer validation on the 40-query evaluation template after this patch:
@@ -152,8 +153,7 @@ This finding reframes the LLM role. The LLM is not required for every retrieval 
 
 The next iteration should focus on the remaining ranking and metadata-generalization issues.
 
-- In compound search, ensure scenes from `recipe_name_hint` matched videos remain prioritized in the final merge, not only in the video candidate stage.
-- Add ingredient lexical bonus for captions that explicitly contain the target ingredient, such as `??`, `???`, or `???`.
+- Add ingredient lexical bonus for captions that explicitly contain the target ingredient, such as `간장`, `진간장`, or `국간장`.
 - Add an evaluation condition that removes manual `recipe_name` from search text to measure dependence on curated metadata.
 - Add a later condition using automatically inferred metadata from title, ASR, OCR, and scene captions.
 

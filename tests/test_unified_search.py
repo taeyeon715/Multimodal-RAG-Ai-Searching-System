@@ -170,6 +170,42 @@ def test_compound_ingredient_action_uses_text_heavy_scene_weight(monkeypatch):
     assert calls[0]["beta"] == 0.2
 
 
+def test_compound_prioritizes_recipe_matched_scenes_in_final_merge(monkeypatch):
+    monkeypatch.setattr(
+        "src.search.unified_search.analyze_query",
+        lambda query, optional_video_id=None: QueryPlan(
+            intent="compound_scene_search",
+            scope="video_candidate",
+            video_query="\uc5b4\ubb35\ubcf6\uc74c \uc601\uc0c1",
+            scene_query="\uac04\uc7a5 \ub123\ub294 \uc7a5\uba74",
+            query_type="ingredient_action",
+            weights=SearchWeights(0.65, 0.35),
+            recipe_name_hint="\uc5b4\ubb35\ubcf6\uc74c",
+        ),
+    )
+
+    monkeypatch.setattr(
+        "src.search.unified_search.text_search",
+        lambda *args, **kwargs: [
+            SimpleNamespace(id="v1", score=0.95, payload={"video_id": "short_088", "recipe_name": "\uc624\uc9d5\uc5b4\ubcf6\uc74c"}),
+            SimpleNamespace(id="v2", score=0.8, payload={"video_id": "short_007", "recipe_name": "\uc5b4\ubb35\ubcf6\uc74c \uc694\ub9ac"}),
+        ],
+    )
+
+    def fake_hybrid(*args, **kwargs):
+        video_id = kwargs.get("video_id")
+        if video_id == "short_007":
+            return [ScoredCandidate("matched", {"video_id": video_id}, hybrid_score=0.4)]
+        return [ScoredCandidate("semantic", {"video_id": video_id}, hybrid_score=1.0)]
+
+    monkeypatch.setattr("src.search.unified_search.hybrid_search", fake_hybrid)
+
+    result = unified_search(SimpleNamespace(), SimpleNamespace(), SimpleNamespace(), "query")
+
+    assert result.videos[0].video_id == "short_007"
+    assert result.scenes[0].payload["video_id"] == "short_007"
+
+
 def test_unified_search_marks_empty_results_low_confidence(monkeypatch):
     monkeypatch.setattr(
         "src.search.unified_search.analyze_query",

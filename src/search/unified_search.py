@@ -146,6 +146,36 @@ def _merge_scene_results(groups: list[list[ScoredCandidate]], top_k: int) -> lis
     return dedup_adjacent(merged, top_k=top_k)
 
 
+def _merge_prioritized_scene_results(
+    groups: list[tuple[bool, list[ScoredCandidate]]],
+    top_k: int,
+) -> list[ScoredCandidate]:
+    priority: list[ScoredCandidate] = []
+    secondary: list[ScoredCandidate] = []
+    for is_priority, group in groups:
+        if is_priority:
+            priority.extend(group)
+        else:
+            secondary.extend(group)
+
+    priority.sort(key=lambda item: item.hybrid_score, reverse=True)
+    secondary.sort(key=lambda item: item.hybrid_score, reverse=True)
+
+    merged = dedup_adjacent(priority, top_k=top_k)
+    if len(merged) >= top_k:
+        return merged
+
+    existing_ids = {item.point_id for item in merged}
+    for candidate in dedup_adjacent(secondary, top_k=top_k * 2):
+        if candidate.point_id in existing_ids:
+            continue
+        merged.append(candidate)
+        existing_ids.add(candidate.point_id)
+        if len(merged) >= top_k:
+            break
+    return merged
+
+
 def _scene_weights_for_plan(plan: QueryPlan) -> tuple[float, float]:
     if plan.intent == "compound_scene_search" and plan.query_type == "ingredient_action":
         return 0.8, 0.2
@@ -253,8 +283,9 @@ def unified_search(
             recipe_name_hint=plan.recipe_name_hint,
             prioritize_recipe_match=True,
         )
-        scene_groups = [
-            hybrid_search(
+        scene_groups = []
+        for video in videos:
+            group = hybrid_search(
                 client,
                 bge,
                 siglip,
@@ -265,9 +296,8 @@ def unified_search(
                 beta=scene_beta,
                 video_id=video.video_id,
             )
-            for video in videos
-        ]
-        scenes = _merge_scene_results(scene_groups, top_k)
+            scene_groups.append((video.recipe_match_score > 0, group))
+        scenes = _merge_prioritized_scene_results(scene_groups, top_k)
         return _build_result(plan, scenes, videos, "compound")
 
     scenes = hybrid_search(
