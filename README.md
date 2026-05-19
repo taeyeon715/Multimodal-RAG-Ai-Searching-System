@@ -238,6 +238,8 @@ The main results show that text retrieval is strong for cooking shorts because m
 
 Image-only retrieval is weaker as a standalone method, especially on broad visual-state queries. This result is useful for analysis: it suggests that visual retrieval should be used as a supporting signal for the current demo, while future work should improve frame-level captions, multi-keyframe embeddings, OCR/ASR time alignment, and visual-state-specific evaluation.
 
+Detailed notes on the iterative evaluation process, Query Analyzer upgrade, and remaining failure cases are available in [docs/evaluation_iteration_notes.md](docs/evaluation_iteration_notes.md).
+
 Run retrieval evaluation:
 
 ```bash
