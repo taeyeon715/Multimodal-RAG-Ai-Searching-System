@@ -1,35 +1,35 @@
 # Cooking Shorts Multimodal Search
 
-A scene-level search demo for Korean cooking short-form videos. The system indexes short videos as searchable scene segments, then combines text retrieval and visual retrieval to find the most relevant moment for a natural-language query.
+Colab + Qdrant Cloud + Gradio 기반의 한국 요리 쇼츠 멀티모달 검색 데모입니다.
 
-Built with Colab, Qdrant Cloud, Gradio, BGE-M3, fine-tuned SigLIP2, and an optional Gemini-powered query analyzer.
+이 프로젝트는 수집한 요리 쇼츠를 장면 단위로 나누고, 텍스트 검색과 이미지 검색을 함께 사용해 사용자가 원하는 영상 또는 특정 조리 장면을 찾는 것을 목표로 합니다.
 
 ![Pipeline overview](docs/assets/architecture.svg)
 
-## Overview
+## 프로젝트 개요
 
-Short-form cooking videos often contain useful information in very small time windows: ingredient preparation, seasoning, cooking actions, and final plating. A saved video list can tell you which videos you have, but it usually cannot answer questions such as "where does the cook add green onion?" or "which moment shows the finished dish?"
+요리 쇼츠에는 재료 손질, 양념 투입, 조리 과정, 완성 장면처럼 짧지만 중요한 정보가 작은 시간 구간에 들어 있습니다. 단순히 저장된 영상 목록만으로는 "대파 넣는 장면", "감자조림 영상에서 간장 넣는 부분" 같은 질문에 답하기 어렵습니다.
 
-This project supports two related retrieval tasks:
+이 프로젝트는 다음 두 가지 검색을 함께 다룹니다.
 
-- **Across-video search**: find relevant videos or scenes across the whole collection.
-- **In-video search**: restrict the search to a specific `video_id` and find the relevant moment inside that video.
+- **영상 간 검색**: 전체 쇼츠 컬렉션에서 원하는 요리 영상 또는 관련 장면을 찾습니다.
+- **영상 내 검색**: 특정 `video_id` 안에서 사용자가 찾는 조리 장면을 찾습니다.
 
-The first target domain is Korean cooking videos because cooking has clear temporal structure and many practical scene-level queries.
+1차 도메인은 한국 요리 쇼츠입니다. 요리 영상은 조리 순서와 재료 투입 장면이 비교적 명확해, 장면 단위 검색의 필요성을 보여주기 좋습니다.
 
-## Demo Examples
+## 데모 예시
 
-The demo is designed around a single natural-language search box. Users do not need to choose between text search, image search, or hybrid search manually.
+데모는 단일 자연어 검색창 중심으로 동작합니다. 사용자가 직접 `text-only`, `image-only`, `hybrid` 같은 검색 방식을 고르지 않아도 Query Analyzer가 질의 의도를 분석해 검색 전략을 선택합니다.
 
-| User query | Expected behavior |
+| 사용자 질의 | 기대 동작 |
 | --- | --- |
-| `돌솥비빔밥 영상 찾아줘` | Return video-level candidates grouped by `video_id`. |
-| `대파 넣는 장면` | Return the most relevant scene clips across all videos. |
-| `돌솥비빔밥 영상에서 고추장 넣는 장면` | First match the recipe video, then search for the target moment inside it. |
-| `short_075` + `양념 넣는 장면` | Restrict retrieval to a specific video and return in-video moments. |
-| `이 영상 재료 정리해줘` | Use retrieved scenes as context for a generated summary when Gemini is available. |
+| `돌솥비빔밥 영상 찾아줘` | 관련 영상 후보를 `video_id` 단위로 보여줍니다. |
+| `대파 넣는 장면` | 전체 영상에서 대파를 넣는 장면을 검색합니다. |
+| `돌솥비빔밥 영상에서 고추장 넣는 장면` | 먼저 돌솥비빔밥 영상을 찾고, 그 안에서 고추장 투입 장면을 찾습니다. |
+| `short_075` + `양념 넣는 장면` | 특정 영상 내부에서만 장면을 검색합니다. |
+| `이 영상 재료 정리해줘` | 검색된 장면 context를 기반으로 요약/추천형 답변을 생성할 수 있습니다. |
 
-## Pipeline
+## 전체 파이프라인
 
 ```text
 metadata JSON / URL CSV
@@ -41,44 +41,56 @@ metadata JSON / URL CSV
   -> Gradio search demo
 ```
 
-Each Qdrant point represents one scene segment or representative keyframe. The payload stores the video id, caption, time range, frame path, video path, recipe name, and YouTube URL.
+Qdrant의 한 point는 하나의 scene segment 또는 대표 keyframe에 대응됩니다. Payload에는 `video_id`, `caption`, 시간 구간, frame path, video path, recipe name, YouTube URL 등이 저장됩니다.
 
-## Retrieval
+## 검색 구조
 
-### Image-side retrieval
+### 텍스트 검색
 
-- Base model: `google/siglip2-base-patch16-224`
-- Adapter: cooking-domain LoRA adapter
-- Purpose: embed representative frames and compare them with the query encoded by the SigLIP2 text encoder.
+- 모델: `BAAI/bge-m3`
+- 기본 입력: `recipe_name + caption`
+- 역할: 음성/자막/장면 caption에 드러난 재료, 조리 동작, 요리명을 기반으로 검색합니다.
 
-### Text-side retrieval
+### 이미지 검색
 
-- Model: `BAAI/bge-m3`
-- Input text: `{recipe_name}. {caption}`
-- Purpose: retrieve scenes using semantic text similarity over recipe names and scene captions.
+- base model: `google/siglip2-base-patch16-224`
+- adapter: Recipe1M 기반 요리 도메인 LoRA fine-tuning adapter
+- 역할: 대표 frame 이미지와 질의 텍스트를 같은 임베딩 공간에서 비교합니다.
 
-### Hybrid retrieval
+### Unified Search
 
-The demo exposes a unified search flow:
+현재 데모의 기본 검색 방식은 unified search입니다.
 
-- unified natural-language search
-- optional `video_id` filtering
-- analyzer debug for inspecting the chosen search strategy
+- 자연어 질의 분석
+- 영상 검색 / 장면 검색 / 영상 내 검색 / 복합 검색 구분
+- text-image fusion weight 조절
+- 특정 `video_id` filter 지원
+- 결과 카드, Top-K 표, 대표 frame, clip preview 표시
 
-The current implementation uses a query analyzer to choose the search intent, scope, and text/image fusion weights. Gemini can be used for query analysis when an API key is available; otherwise the demo falls back to a rule-based analyzer. The individual scores remain visible so search behavior can be inspected during demos.
+Query Analyzer는 기본적으로 rule-based analyzer를 안정적인 검색 routing에 사용합니다. Gemini API key가 있으면 모호한 질의, 요약형 질의, 추천형 질의에 LLM을 사용할 수 있고, quota나 서버 오류가 발생하면 rule-based fallback으로 동작합니다.
 
-### Metadata ablation profiles
+## Metadata Ablation
 
-The index builder supports text profiles for measuring how much retrieval depends on manual recipe metadata:
+현재 영상 간 검색 성능이 수동으로 작성한 `recipe_name`에 얼마나 의존하는지 확인하기 위해 metadata ablation 구조를 추가했습니다.
 
-- `manual_recipe`: current baseline using recipe metadata and available text sources
-- `caption_only`: scene caption only, excluding `recipe_name` from the text embedding
-- `title_caption`: title text plus caption
-- `auto_metadata`: generated metadata fields plus caption
+지원하는 text profile은 다음과 같습니다.
 
-These profiles are intended for separate Qdrant collections such as `cooking_segments_manual_recipe` and `cooking_segments_caption_only`. The payload still keeps `recipe_name` for display and evaluation; only the text embedding input changes.
+- `manual_recipe`: 수동 recipe metadata와 caption을 함께 사용합니다.
+- `caption_only`: text embedding 입력에서 `recipe_name`을 제외하고 caption만 사용합니다.
+- `title_caption`: title text와 caption을 함께 사용합니다.
+- `auto_metadata`: 향후 자동 생성 metadata와 caption을 함께 사용합니다.
 
-See [docs/metadata_ablation_plan.md](docs/metadata_ablation_plan.md) for the evaluation plan behind this dependency analysis.
+단, unified search는 payload의 `recipe_name`을 reranking에 사용할 수 있으므로, 다음 세 조건을 분리해서 평가합니다.
+
+| 조건 | Text embedding | Recipe boost | 목적 |
+| --- | --- | --- | --- |
+| `manual_recipe` | `recipe_name` 포함 | on | 현재 성능 기준선 |
+| `caption_only` | `recipe_name` 제외 | on | embedding에서는 제거했지만 payload 보정이 있는 조건 |
+| `caption_only_no_recipe_boost` | `recipe_name` 제외 | off | 수동 recipe metadata를 ranking에서 제거한 조건 |
+
+이 비교를 통해 자동 metadata 생성이 실제로 필요한지, 필요하다면 어떤 성능 하락을 회복해야 하는지 확인합니다.
+
+자세한 계획은 [docs/metadata_ablation_plan.md](docs/metadata_ablation_plan.md)에 정리되어 있습니다.
 
 ## Repository Structure
 
@@ -90,46 +102,49 @@ notebooks/
   04_run_eval.ipynb
 
 src/
-  data/      metadata preparation
-  models/    BGE-M3 and SigLIP2 encoder wrappers
-  index/     Qdrant Cloud indexing
-  search/    text/image/hybrid search, fusion, query analyzer, unified search
-  generation/ optional Gemini answer generation
-  ui/        Gradio demo
-  eval/      evaluation metrics and runner
+  data/        metadata preparation
+  models/      BGE-M3 and SigLIP2 encoder wrappers
+  index/       Qdrant Cloud indexing
+  search/      text/image/hybrid search, query analyzer, unified search
+  generation/  optional Gemini answer generation
+  ui/          Gradio demo
+  eval/        evaluation metrics, runners, metadata ablation
 
 tests/
   lightweight unit tests for ranking and metric helpers
 
 templates/
-  editable evaluation query templates
+  evaluation query templates
+
+docs/
+  architecture diagram and evaluation notes
 ```
 
 ## Setup
 
-The notebooks are designed for Colab.
+Colab 실행을 기준으로 합니다.
 
 ```bash
 pip install -r requirements-colab.txt
 ```
 
-Set these Colab Secrets:
+Colab Secrets에는 다음 값을 설정합니다.
 
 ```text
 QDRANT_URL
 QDRANT_API_KEY
-GEMINI_API_KEY  # optional; rule-based analyzer is used when omitted
+GEMINI_API_KEY  # optional
 ```
 
-Optional analyzer settings:
+선택 설정:
 
 ```text
 GEMINI_ANALYZER_MODEL=gemini-2.5-flash-lite
-QUERY_ANALYZER_MODE=gemini  # use rule for deterministic rule-only evaluation
+QUERY_ANALYZER_MODE=rule
 QUERY_ANALYZER_CACHE_PATH=/tmp/query_analyzer_cache.jsonl
 ```
 
-Expected Google Drive layout:
+예상 Google Drive 구조:
 
 ```text
 MyDrive/
@@ -141,13 +156,16 @@ MyDrive/
     urls/
       shorts_urls.csv
     siglip2_lora_qv_r16_best/
+
+  cooking_mvp_project/
+    data/
+      processed/
+        canonical_segments.parquet
 ```
 
-If your Drive layout differs, update the path variables in the notebooks.
+## 실행 방법
 
-## Running
-
-For the first run:
+처음 전체 파이프라인을 구축할 때는 다음 노트북을 순서대로 실행합니다.
 
 ```text
 01_prepare_metadata.ipynb
@@ -155,24 +173,28 @@ For the first run:
 03_gradio_demo.ipynb
 ```
 
-For metadata ablation, rebuild separate Qdrant collections by changing `TEXT_PROFILE` and `COLLECTION_NAME` in `02_build_qdrant_index.ipynb`, or use the CLI:
+이미 Qdrant collection이 만들어져 있다면 데모 실행은 `03_gradio_demo.ipynb`만 실행하면 됩니다.
 
-```bash
-python -m src.index.build_index \
-  --segments /path/to/canonical_segments.parquet \
-  --adapter-path /path/to/siglip2_lora_qv_r16_best \
-  --collection cooking_segments_caption_only \
-  --text-profile caption_only \
-  --recreate
-```
+Gradio 데모는 다음 기능을 포함합니다.
 
-To run the full metadata dependency ablation in one pass, use:
+- 통합 자연어 검색
+- optional `video_id` 기반 영상 내 검색
+- Top-K 결과 표
+- 대표 frame gallery
+- Top-1 clip preview
+- 전체 영상 timestamp preview
+- summary 질의에 대한 Gemini 기반 답변 생성
+- Analyzer Debug 표시
+
+## Metadata Ablation 실행
+
+수동 recipe metadata 의존도를 평가하려면 다음 명령을 사용합니다.
 
 ```bash
 python -m src.eval.run_metadata_ablation \
-  --segments /path/to/canonical_segments.parquet \
+  --segments /content/drive/MyDrive/cooking_mvp_project/data/processed/canonical_segments.parquet \
   --queries templates/retrieval_eval_queries.csv \
-  --adapter-path /path/to/siglip2_lora_qv_r16_best \
+  --adapter-path /content/drive/MyDrive/korean_cooking_shorts_dataset/siglip2_lora_qv_r16_best \
   --profiles manual_recipe caption_only \
   --collection-prefix cooking_segments \
   --modes text-only hybrid unified \
@@ -180,83 +202,46 @@ python -m src.eval.run_metadata_ablation \
   --output-dir data/eval
 ```
 
-This evaluates `manual_recipe`, `caption_only`, and `caption_only_no_recipe_boost` so the embedding-side recipe dependency and payload reranking dependency can be separated.
-
-After the Qdrant index has been built, normal demo iteration only needs:
+생성되는 주요 결과 파일:
 
 ```text
-03_gradio_demo.ipynb
+data/eval/metadata_ablation_eval_summary.csv
+data/eval/metadata_ablation_topk_details.csv
+data/eval/metadata_ablation_pivot_recall@1.csv
+data/eval/metadata_ablation_pivot_mrr.csv
 ```
 
-The Gradio demo includes:
+가장 중요하게 볼 조건은 `caption_only_no_recipe_boost`입니다. 이 조건이 수동 recipe metadata 없이 검색할 때의 실제 난이도를 보여줍니다.
 
-- unified natural-language search
-- optional `video_id`-filtered search
-- Top-K result table
-- representative frame gallery
-- Top-1 preview clip generated from the Drive mp4
-- generated answers for summary-style queries when `GEMINI_API_KEY` is available
-- full-video preview near the matched timestamp when the source mp4 is accessible
+## 평가 설계
 
-## Evaluation
+정량 평가는 안정적인 ground truth를 정의할 수 있는 검색 질의에 한정했습니다.
 
-The quantitative evaluation is intentionally limited to retrieval questions that can be judged with stable ground truth:
+- `recipe`: 원하는 요리 영상을 찾는 질의
+- `ingredient_action`: 특정 재료를 넣는 장면
+- `cooking_process`: 끓이기, 볶기, 굽기 같은 조리 과정
+- `compound`: 특정 요리 영상 안에서 특정 장면을 찾는 질의
 
-- video search, such as finding a saved kimchi-jjigae short
-- ingredient/action scene search, such as finding the moment green onion is added
-- cooking-process scene search, such as finding a boiling or stir-frying moment
-- compound search, such as finding a moment inside a matched recipe video
+`visual_state` 질의는 secondary 분석으로 분리했습니다. 완성 장면, 노릇하게 익은 장면처럼 시각 상태 중심의 질의는 의미는 있지만 정답 정의가 상대적으로 애매해 main score에는 섞지 않습니다.
 
-Visual-state queries, such as finding a plated or browned scene, are kept as a separate secondary analysis. They are useful for understanding the limits of visual retrieval, but they are not mixed into the main user-facing retrieval score.
-
-Summary, recommendation, follow-up, and ambiguous context queries are evaluated qualitatively in the demo instead of being mixed into retrieval metrics.
-
-By default, the evaluation builder reads `canonical_segments.parquet` and creates query specs from recipes and captions that actually appear in the dataset. It can also read `master_keyframe_dataset2.json` directly when `shorts_urls.csv` is passed for recipe names.
-
-```bash
-python -m src.eval.build_retrieval_eval_template \
-  --segments /path/to/canonical_segments.parquet \
-  --output data/eval/retrieval_eval_queries_draft.csv
-```
-
-Raw JSON/CSV version:
-
-```bash
-python -m src.eval.build_retrieval_eval_template \
-  --segments /path/to/master_keyframe_dataset2.json \
-  --urls /path/to/shorts_urls.csv \
-  --output data/eval/retrieval_eval_queries_draft.csv
-```
-
-`templates/retrieval_eval_queries.csv` is the current runnable representative evaluation set for the 200-video collection. `templates/retrieval_query_specs.csv` and `templates/retrieval_eval_queries_draft.csv` are dataset-derived draft files used when regenerating or reviewing evaluation queries.
-
-The generated draft includes the same required evaluation columns, plus review helpers such as `auto_match_count` and `needs_review`. It uses `positive_segments` for scene-level evaluation and `positive_video_ids` for video-level evaluation.
-
-The evaluation CSV also includes `eval_group`:
-
-- `main`: recipe, ingredient/action, cooking-process, and compound queries used for headline retrieval scores.
-- `secondary`: visual-state queries used as a separate stress-test for fine-grained visual retrieval.
-
-Retrieval metrics:
+사용하는 지표:
 
 - Recall@K
 - MRR
-- temporal mIoU for scene-level queries
-- video-id hit rate for video-level queries
+- scene-level temporal IoU
+- video-level hit rate
 
-The main comparison is:
+대표 평가는 다음 네 방식을 비교합니다.
 
 ```text
 text-only vs image-only vs hybrid vs unified
 ```
 
-Report `main_overall` as the primary user-facing retrieval score. Use `secondary` results to discuss visual-state limitations and future improvements.
+## 현재 평가 결과
 
-### Current result snapshot
+현재 대표 평가셋은 main retrieval query 30개와 secondary visual-state query 10개로 구성되어 있습니다.
 
-The current dataset-derived evaluation contains 30 main retrieval queries and 10 secondary visual-state queries. The main set focuses on user-facing search behavior: recipe/video search, ingredient/action scene search, and compound video-plus-scene search.
-
-Main retrieval results:
+Main retrieval 결과:
 
 | Mode | Queries | Recall@1 | Recall@5 | MRR | mean best IoU |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -265,7 +250,7 @@ Main retrieval results:
 | hybrid | 30 | 0.400 | 0.667 | 0.532 | 0.567 |
 | unified | 30 | 0.567 | 0.767 | 0.650 | 0.508 |
 
-Secondary visual-state results:
+Secondary visual-state 결과:
 
 | Mode | Queries | Recall@1 | Recall@5 | MRR | mean best IoU |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -274,17 +259,19 @@ Secondary visual-state results:
 | hybrid | 10 | 0.100 | 0.100 | 0.123 | 0.317 |
 | unified | 10 | 0.100 | 0.200 | 0.125 | 0.167 |
 
-The main results show that text retrieval is strong for cooking shorts because many ingredients and actions are explicitly captured in captions. Unified search now improves the main Recall@1 and MRR over both text-only and the flat hybrid baseline, with the largest gain on compound queries where the system first identifies a recipe video and then searches for the target moment inside it.
+주요 해석:
 
-After the compound scene merge/reranking and ingredient lexical bonus patches, unified compound Recall@1 improved from `0.50` to `0.875`, and compound MRR improved from `0.656` to `0.875`. This supports the two-stage design for practical queries such as "find the soy sauce moment inside the potato-braising video."
+- 요리 쇼츠에서는 caption/ASR/OCR 계열 텍스트 신호가 매우 중요합니다.
+- 단순 hybrid보다 Query Analyzer 기반 unified search가 실사용 질의에서 더 안정적입니다.
+- 특히 compound query에서 두 단계 검색이 효과적이었습니다.
+- compound scene merge/reranking과 ingredient lexical bonus 적용 후 unified compound Recall@1은 `0.50`에서 `0.875`로, MRR은 `0.656`에서 `0.875`로 개선되었습니다.
+- image-only는 단독 성능이 낮아, 현재 단계에서는 보조 신호로 활용하는 것이 적절합니다.
 
-The analyzer strategy is selective rather than LLM-only. Structured retrieval queries are handled reliably by the rule-based analyzer, while ambiguous, conversational, summary, and recommendation-style queries can be routed to Gemini when an API key is available. The rule analyzer remains the fallback when LLM calls fail because of quota, latency, or temporary server errors.
+상세 개선 과정은 [docs/evaluation_iteration_notes.md](docs/evaluation_iteration_notes.md)에 정리되어 있습니다.
 
-Image-only retrieval is weaker as a standalone method, especially on broad visual-state queries. This result is useful for analysis: it suggests that visual retrieval should be used as a supporting signal for the current demo, while future work should improve frame-level captions, multi-keyframe embeddings, OCR/ASR time alignment, and visual-state-specific evaluation.
+## 평가 실행
 
-Detailed notes on the iterative evaluation process, Query Analyzer upgrade, and remaining failure cases are available in [docs/evaluation_iteration_notes.md](docs/evaluation_iteration_notes.md).
-
-Run retrieval evaluation:
+검색 평가:
 
 ```bash
 python -m src.eval.run_eval \
@@ -295,7 +282,7 @@ python -m src.eval.run_eval \
   --output-topk-csv data/eval/query_topk_details.csv
 ```
 
-Run Query Analyzer evaluation:
+Query Analyzer 평가:
 
 ```bash
 python -m src.eval.analyzer_eval \
@@ -303,11 +290,41 @@ python -m src.eval.analyzer_eval \
   --output-csv data/eval/analyzer_eval_results.csv
 ```
 
-The current segment-level design is kept for evaluation because cooking search is often moment-oriented. Video-level search is measured by aggregating segment results by `video_id`. Future evaluation improvements should focus on adjacent-segment merging, multi-keyframe segment embeddings, ASR/OCR time alignment, and caption quality checks.
+Recipe boost를 끈 unified 평가:
+
+```bash
+python -m src.eval.run_eval \
+  --queries templates/retrieval_eval_queries.csv \
+  --adapter-path /path/to/siglip2_lora_qv_r16_best \
+  --collection cooking_segments_caption_only \
+  --modes unified \
+  --no-recipe-boost \
+  --output-csv data/eval/caption_only_no_recipe_boost.csv
+```
+
+## 현재 전략
+
+현재 검색 전략은 다음처럼 정리할 수 있습니다.
+
+- 정형 검색 질의는 rule-based Query Analyzer가 안정적으로 처리합니다.
+- 복합 질의는 먼저 영상 후보를 찾고, 해당 영상 내부에서 장면을 다시 검색합니다.
+- 재료 투입 질의는 텍스트 신호 비중을 높이고, 명시적 재료명이 caption에 있으면 reranking bonus를 줍니다.
+- 모호한 질의, 요약형 질의, 추천형 질의는 Gemini 기반 분석/생성으로 확장할 수 있습니다.
+- LLM 호출 실패 시에도 rule-based fallback으로 데모가 계속 동작합니다.
+
+## 향후 개선 방향
+
+- YouTube title, ASR, OCR 기반 자동 metadata 생성
+- `auto_recipe_name`, `auto_summary`, `ingredient_tags`, `action_tags` 생성
+- 수동 `recipe_name` 없이 영상 간 검색 성능 회복
+- multi-keyframe embedding
+- ASR/OCR time alignment
+- visual-state query 전용 평가셋 정교화
+- Gradio 데모 UI 안정화 및 발표용 화면 개선
 
 ## Notes
 
-- Qdrant Cloud is used as a rebuildable search index, not as the metadata source of truth.
-- Source metadata remains in Google Drive JSON/CSV/Parquet files.
-- Videos, frames, adapters, generated embeddings, and other large artifacts should not be committed.
-- The indexing notebook can recreate the Qdrant collection; the demo notebook only reads from the existing collection.
+- Qdrant Cloud는 재생성 가능한 검색 인덱스로 사용합니다.
+- 원본 metadata의 source of truth는 Google Drive의 JSON/CSV/Parquet 파일입니다.
+- 영상, frame, adapter, embedding 같은 큰 파일은 GitHub에 올리지 않습니다.
+- 인덱싱 노트북은 collection을 재생성할 수 있고, 데모 노트북은 기존 collection을 읽는 방식으로 사용합니다.
