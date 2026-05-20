@@ -32,10 +32,11 @@ def test_make_full_video_html_uses_cached_tmp_video(tmp_path, monkeypatch):
     assert "#t=5.0" in html
 
 
-def test_create_full_video_from_timestamp_handles_missing_path():
-    video, message = gradio_demo.create_full_video_from_timestamp({"video_path": "", "video_id": "short_001"})
+def test_prepare_full_video_seek_handles_missing_path():
+    video, start, message = gradio_demo.prepare_full_video_seek({"video_path": "", "video_id": "short_001"})
 
     assert video is None
+    assert start == 0.0
     assert "\uc6d0\ubcf8 mp4" in message
 
 
@@ -96,9 +97,10 @@ def test_make_error_outputs_returns_all_gradio_outputs():
         latency_seconds=0.5,
     )
 
-    assert len(outputs) == 11
+    assert len(outputs) == 12
     assert outputs[0][-1]["role"] == "assistant"
     assert "RuntimeError" in outputs[1]
     assert outputs[3] is None
-    assert list(outputs[6].columns) == gradio_demo.DISPLAY_COLUMNS
+    assert outputs[4] == 0.0
+    assert list(outputs[7].columns) == gradio_demo.DISPLAY_COLUMNS
     assert "failed" in outputs[-1]
