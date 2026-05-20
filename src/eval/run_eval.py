@@ -150,6 +150,7 @@ def _search_results_for_mode(
     mode: str,
     collection_name: str,
     top_k: int,
+    use_recipe_boost: bool = True,
 ) -> list[Any]:
     from src.search.hybrid_search import hybrid_search, image_search, text_search
     from src.search.unified_search import unified_search
@@ -171,6 +172,7 @@ def _search_results_for_mode(
             collection_name=collection_name,
             top_k=top_k,
             optional_video_id=video_id,
+            use_recipe_boost=use_recipe_boost,
         )
         return unified.videos if _is_video_eval(row) else unified.scenes
     raise ValueError(f"Unknown mode: {mode}")
@@ -185,12 +187,22 @@ def evaluate_queries(
     collection_name: str = COLLECTION_NAME,
     top_k: int = 5,
     iou_threshold: float = 0.3,
+    use_recipe_boost: bool = True,
 ) -> dict[str, float]:
     ranks: list[int | None] = []
     best_ious: list[float] = []
     for _, row in queries.iterrows():
         positives = _load_positive_segments(row["positive_segments"])
-        results = _search_results_for_mode(row, client, bge, siglip, mode, collection_name, top_k)
+        results = _search_results_for_mode(
+            row,
+            client,
+            bge,
+            siglip,
+            mode,
+            collection_name,
+            top_k,
+            use_recipe_boost=use_recipe_boost,
+        )
         if _is_video_eval(row):
             positive_video_ids = _load_positive_video_ids(row.get("positive_video_ids", ""), positives)
             rank = _rank_for_video_results(results, positive_video_ids)
@@ -219,10 +231,33 @@ def evaluate_queries_by_type(
     collection_name: str = COLLECTION_NAME,
     top_k: int = 5,
     iou_threshold: float = 0.3,
+    use_recipe_boost: bool = True,
 ) -> list[dict[str, float]]:
-    rows = [evaluate_queries(queries, client, bge, siglip, mode, collection_name, top_k, iou_threshold)]
+    rows = [
+        evaluate_queries(
+            queries,
+            client,
+            bge,
+            siglip,
+            mode,
+            collection_name,
+            top_k,
+            iou_threshold,
+            use_recipe_boost=use_recipe_boost,
+        )
+    ]
     for query_type, group in queries.groupby("query_type", sort=True):
-        metrics = evaluate_queries(group, client, bge, siglip, mode, collection_name, top_k, iou_threshold)
+        metrics = evaluate_queries(
+            group,
+            client,
+            bge,
+            siglip,
+            mode,
+            collection_name,
+            top_k,
+            iou_threshold,
+            use_recipe_boost=use_recipe_boost,
+        )
         metrics["query_type"] = str(query_type)
         rows.append(metrics)
     return rows
@@ -237,6 +272,7 @@ def evaluate_queries_by_group(
     collection_name: str = COLLECTION_NAME,
     top_k: int = 5,
     iou_threshold: float = 0.3,
+    use_recipe_boost: bool = True,
 ) -> list[dict[str, float | str]]:
     rows: list[dict[str, float | str]] = []
     for group_name, group_df in [
@@ -246,7 +282,17 @@ def evaluate_queries_by_group(
     ]:
         if group_df.empty:
             continue
-        for metrics in evaluate_queries_by_type(group_df, client, bge, siglip, mode, collection_name, top_k, iou_threshold):
+        for metrics in evaluate_queries_by_type(
+            group_df,
+            client,
+            bge,
+            siglip,
+            mode,
+            collection_name,
+            top_k,
+            iou_threshold,
+            use_recipe_boost=use_recipe_boost,
+        ):
             metrics["eval_group"] = group_name
             if group_name == "main" and metrics["query_type"] == "overall":
                 metrics["query_type"] = "main_overall"
@@ -277,6 +323,7 @@ def export_query_topk_details(
     modes: list[str] | None = None,
     collection_name: str = COLLECTION_NAME,
     top_k: int = 5,
+    use_recipe_boost: bool = True,
 ) -> pd.DataFrame:
     modes = modes or ["text-only", "image-only", "hybrid", "unified"]
     rows: list[dict[str, Any]] = []
@@ -298,11 +345,21 @@ def export_query_topk_details(
                     collection_name=collection_name,
                     top_k=top_k,
                     optional_video_id=video_id,
+                    use_recipe_boost=use_recipe_boost,
                 )
                 unified_plan = unified.plan
                 results = (unified.videos if _is_video_eval(row) else unified.scenes)[:top_k]
             else:
-                results = _search_results_for_mode(row, client, bge, siglip, mode, collection_name, top_k)[:top_k]
+                results = _search_results_for_mode(
+                    row,
+                    client,
+                    bge,
+                    siglip,
+                    mode,
+                    collection_name,
+                    top_k,
+                    use_recipe_boost=use_recipe_boost,
+                )[:top_k]
             for rank, result in enumerate(results, start=1):
                 payload = dict(getattr(result, "payload", None) or {})
                 video_id = _candidate_video_id(result)
@@ -313,6 +370,7 @@ def export_query_topk_details(
                         "query_type": row["query_type"],
                         "eval_group": row.get("eval_group", ""),
                         "mode": mode,
+                        "use_recipe_boost": use_recipe_boost if mode == "unified" else "",
                         "rank": rank,
                         "video_id": video_id,
                         "recipe_name": getattr(result, "recipe_name", payload.get("recipe_name", "")),
@@ -346,6 +404,7 @@ def main() -> None:
     parser.add_argument("--modes", nargs="+", default=["text-only", "image-only", "hybrid", "unified"])
     parser.add_argument("--output-csv", default="")
     parser.add_argument("--output-topk-csv", default="")
+    parser.add_argument("--no-recipe-boost", action="store_true")
     args = parser.parse_args()
 
     from src.index.qdrant_client import get_qdrant_client
@@ -357,15 +416,36 @@ def main() -> None:
     bge = BGEEncoder()
     siglip = SigLIPEncoder(adapter_path=args.adapter_path)
     rows = []
+    use_recipe_boost = not args.no_recipe_boost
     for mode in args.modes:
-        rows.extend(evaluate_queries_by_group(queries, client, bge, siglip, mode, args.collection, args.top_k))
+        rows.extend(
+            evaluate_queries_by_group(
+                queries,
+                client,
+                bge,
+                siglip,
+                mode,
+                args.collection,
+                args.top_k,
+                use_recipe_boost=use_recipe_boost,
+            )
+        )
     result_df = pd.DataFrame(rows)
     print(result_df.to_string(index=False))
     if args.output_csv:
         Path(args.output_csv).parent.mkdir(parents=True, exist_ok=True)
         result_df.to_csv(args.output_csv, index=False, encoding="utf-8-sig")
     if args.output_topk_csv:
-        topk_df = export_query_topk_details(queries, client, bge, siglip, args.modes, args.collection, args.top_k)
+        topk_df = export_query_topk_details(
+            queries,
+            client,
+            bge,
+            siglip,
+            args.modes,
+            args.collection,
+            args.top_k,
+            use_recipe_boost=use_recipe_boost,
+        )
         Path(args.output_topk_csv).parent.mkdir(parents=True, exist_ok=True)
         topk_df.to_csv(args.output_topk_csv, index=False, encoding="utf-8-sig")
 

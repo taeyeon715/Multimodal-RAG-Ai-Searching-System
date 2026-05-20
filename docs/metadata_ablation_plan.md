@@ -24,7 +24,25 @@ cooking_segments_title_caption
 cooking_segments_auto_metadata
 ```
 
-The payload remains unchanged, so `recipe_name` can still be used for display and evaluation. The ablation changes only the text that is embedded into the `text_bge` vector.
+The payload remains unchanged, so `recipe_name` can still be used for display and evaluation. The text profile changes only the text that is embedded into the `text_bge` vector.
+
+## Recipe Boost Conditions
+
+There is one important caveat: unified search can also use `recipe_name` from the payload when reranking video candidates. That means `caption_only` removes manual recipe metadata from the embedding input, but it may still benefit from payload-level recipe boosting.
+
+To separate the effects clearly, the ablation uses three core conditions:
+
+| Condition | Text embedding input | Unified recipe boost | Purpose |
+| --- | --- | --- | --- |
+| `manual_recipe` | includes manual `recipe_name` | on | Current upper-bound baseline |
+| `caption_only` | excludes manual `recipe_name` | on | Measures how much payload reranking can compensate |
+| `caption_only_no_recipe_boost` | excludes manual `recipe_name` | off | Measures the true no-manual-recipe condition |
+
+This separation answers three different questions:
+
+- How much does `recipe_name` inside the text embedding help?
+- How much does payload-based recipe reranking help?
+- How difficult is video search when both sources of manual recipe metadata are removed from ranking?
 
 ## Evaluation
 
@@ -40,7 +58,30 @@ Compare the profiles on:
 - `compound` Recall@1, Recall@5, MRR, and mean best IoU
 - `main_overall` Recall@1 and MRR
 
-The expected result is that `caption_only` will reduce recipe/video search performance. The size of that drop becomes the baseline problem that automatic metadata generation should recover.
+The expected result is that `caption_only_no_recipe_boost` will be the hardest condition, especially for `recipe` and `compound` queries. The size of that drop becomes the baseline problem that title-derived or automatically generated metadata should recover.
+
+Run the full ablation with one command:
+
+```bash
+python -m src.eval.run_metadata_ablation \
+  --segments /path/to/canonical_segments.parquet \
+  --queries templates/retrieval_eval_queries.csv \
+  --adapter-path /path/to/siglip2_lora_qv_r16_best \
+  --profiles manual_recipe caption_only \
+  --collection-prefix cooking_segments \
+  --modes text-only hybrid unified \
+  --recreate \
+  --output-dir data/eval
+```
+
+Outputs:
+
+```text
+data/eval/metadata_ablation_eval_summary.csv
+data/eval/metadata_ablation_topk_details.csv
+data/eval/metadata_ablation_pivot_recall@1.csv
+data/eval/metadata_ablation_pivot_mrr.csv
+```
 
 ## Next Stage
 

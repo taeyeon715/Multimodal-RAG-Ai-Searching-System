@@ -11,6 +11,7 @@ from src.eval.run_eval import (
     load_eval_queries,
     validate_eval_queries,
 )
+from src.eval.run_metadata_ablation import default_conditions
 
 
 def test_eval_query_template_loads():
@@ -241,3 +242,67 @@ def test_export_query_topk_details(monkeypatch):
     assert len(details) == 1
     assert bool(details.iloc[0]["video_hit"]) is True
     assert details.iloc[0]["best_iou"] == 1.0
+
+
+def test_export_query_topk_details_records_recipe_boost_flag(monkeypatch):
+    df = pd.DataFrame(
+        [
+            {
+                "query": "감자조림 영상 찾아줘",
+                "query_type": "recipe",
+                "expected_intent": "video_search",
+                "expected_result_type": "video",
+                "eval_group": "main",
+                "positive_segments": "[]",
+                "positive_video_ids": '["short_009"]',
+                "target_video_id": "",
+                "notes": "",
+            }
+        ]
+    )
+
+    calls = {}
+
+    def fake_unified_search(*args, **kwargs):
+        calls["use_recipe_boost"] = kwargs.get("use_recipe_boost")
+        return SimpleNamespace(
+            plan=SimpleNamespace(
+                analyzer="rule",
+                intent="video_search",
+                scope="global",
+                video_query="감자조림 영상 찾아줘",
+                scene_query="감자조림 영상 찾아줘",
+                recipe_name_hint="감자조림",
+                confidence=0.8,
+            ),
+            videos=[SimpleNamespace(video_id="short_009", recipe_name="감자조림 요리", score=1.0, payload={})],
+            scenes=[],
+        )
+
+    monkeypatch.setattr("src.search.unified_search.unified_search", fake_unified_search)
+
+    details = export_query_topk_details(
+        df,
+        None,
+        None,
+        None,
+        modes=["unified"],
+        top_k=1,
+        use_recipe_boost=False,
+    )
+
+    assert calls["use_recipe_boost"] is False
+    assert bool(details.iloc[0]["video_hit"]) is True
+    assert bool(details.iloc[0]["use_recipe_boost"]) is False
+
+
+def test_metadata_ablation_default_conditions_include_no_boost_variant():
+    conditions = default_conditions(["manual_recipe", "caption_only"], "cooking_segments")
+    lookup = {condition.condition: condition for condition in conditions}
+
+    assert lookup["manual_recipe"].collection_name == "cooking_segments_manual_recipe"
+    assert lookup["manual_recipe"].use_recipe_boost is True
+    assert lookup["caption_only"].collection_name == "cooking_segments_caption_only"
+    assert lookup["caption_only"].use_recipe_boost is True
+    assert lookup["caption_only_no_recipe_boost"].collection_name == "cooking_segments_caption_only"
+    assert lookup["caption_only_no_recipe_boost"].use_recipe_boost is False

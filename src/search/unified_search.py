@@ -2,17 +2,19 @@ from __future__ import annotations
 
 import re
 from dataclasses import asdict, dataclass
-from typing import Any
-
-from qdrant_client import QdrantClient
+from typing import TYPE_CHECKING, Any
 
 from src.index.build_index import COLLECTION_NAME
-from src.models.bge_encoder import BGEEncoder
-from src.models.siglip_encoder import SigLIPEncoder
 from src.search.dedup import dedup_adjacent
 from src.search.fusion import ScoredCandidate
 from src.search.hybrid_search import hybrid_search, text_search
 from src.search.query_analyzer import QueryPlan, analyze_query
+
+if TYPE_CHECKING:
+    from qdrant_client import QdrantClient
+
+    from src.models.bge_encoder import BGEEncoder
+    from src.models.siglip_encoder import SigLIPEncoder
 
 
 INGREDIENT_LEXICAL_BONUS = 0.15
@@ -80,6 +82,7 @@ def _video_candidates_from_results(
     limit: int = 5,
     recipe_name_hint: str = "",
     prioritize_recipe_match: bool = False,
+    use_recipe_boost: bool = True,
 ) -> list[VideoCandidate]:
     grouped: dict[str, VideoCandidate] = {}
     for item in results:
@@ -88,7 +91,8 @@ def _video_candidates_from_results(
         if not video_id:
             continue
         recipe_name = str(payload.get("recipe_name", ""))
-        score = float(getattr(item, "score", 0.0)) + _recipe_match_boost(recipe_name, recipe_name_hint)
+        boost = _recipe_match_boost(recipe_name, recipe_name_hint) if use_recipe_boost else 0.0
+        score = float(getattr(item, "score", 0.0)) + boost
         current = grouped.get(video_id)
         if current is None:
             grouped[video_id] = VideoCandidate(
@@ -97,18 +101,15 @@ def _video_candidates_from_results(
                 score=score,
                 scene_count=1,
                 youtube_url=str(payload.get("youtube_url", "")),
-                recipe_match_score=_recipe_match_boost(recipe_name, recipe_name_hint),
+                recipe_match_score=boost,
             )
         else:
             current.score = max(current.score, score)
             current.scene_count += 1
-            current.recipe_match_score = max(
-                current.recipe_match_score,
-                _recipe_match_boost(recipe_name, recipe_name_hint),
-            )
+            current.recipe_match_score = max(current.recipe_match_score, boost)
             if not current.youtube_url:
                 current.youtube_url = str(payload.get("youtube_url", ""))
-    if prioritize_recipe_match and recipe_name_hint:
+    if prioritize_recipe_match and recipe_name_hint and use_recipe_boost:
         return sorted(
             grouped.values(),
             key=lambda item: (item.recipe_match_score > 0, item.recipe_match_score, item.score),
@@ -276,6 +277,7 @@ def unified_search(
     collection_name: str = COLLECTION_NAME,
     top_k: int = 5,
     optional_video_id: str | None = None,
+    use_recipe_boost: bool = True,
 ) -> UnifiedSearchResult:
     plan = analyze_query(query, optional_video_id)
     weights = plan.weights
@@ -301,7 +303,12 @@ def unified_search(
 
     if plan.intent == "video_search":
         raw = text_search(client, bge, plan.video_query or query, collection_name, top_n=max(top_k * 4, 20))
-        videos = _video_candidates_from_results(raw, limit=top_k, recipe_name_hint=plan.recipe_name_hint)
+        videos = _video_candidates_from_results(
+            raw,
+            limit=top_k,
+            recipe_name_hint=plan.recipe_name_hint,
+            use_recipe_boost=use_recipe_boost,
+        )
         scenes = hybrid_search(
             client,
             bge,
@@ -320,7 +327,8 @@ def unified_search(
             raw_videos,
             limit=3,
             recipe_name_hint=plan.recipe_name_hint,
-            prioritize_recipe_match=True,
+            prioritize_recipe_match=use_recipe_boost,
+            use_recipe_boost=use_recipe_boost,
         )
         scene_groups = []
         for video in videos:
@@ -337,7 +345,7 @@ def unified_search(
             )
             if plan.query_type == "ingredient_action":
                 group = _apply_ingredient_lexical_bonus(group, scene_query)
-            scene_groups.append((video.recipe_match_score > 0, group))
+            scene_groups.append((use_recipe_boost and video.recipe_match_score > 0, group))
         scenes = _merge_prioritized_scene_results(scene_groups, top_k)
         return _build_result(plan, scenes, videos, "compound")
 

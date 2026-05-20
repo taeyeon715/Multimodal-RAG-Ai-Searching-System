@@ -166,6 +166,22 @@ python -m src.index.build_index \
   --recreate
 ```
 
+To run the full metadata dependency ablation in one pass, use:
+
+```bash
+python -m src.eval.run_metadata_ablation \
+  --segments /path/to/canonical_segments.parquet \
+  --queries templates/retrieval_eval_queries.csv \
+  --adapter-path /path/to/siglip2_lora_qv_r16_best \
+  --profiles manual_recipe caption_only \
+  --collection-prefix cooking_segments \
+  --modes text-only hybrid unified \
+  --recreate \
+  --output-dir data/eval
+```
+
+This evaluates `manual_recipe`, `caption_only`, and `caption_only_no_recipe_boost` so the embedding-side recipe dependency and payload reranking dependency can be separated.
+
 After the Qdrant index has been built, normal demo iteration only needs:
 
 ```text

@@ -1,17 +1,21 @@
 from __future__ import annotations
 
-from typing import Any
-
-from qdrant_client import QdrantClient, models
+from typing import TYPE_CHECKING, Any
 
 from src.index.build_index import COLLECTION_NAME, IMAGE_VECTOR, TEXT_VECTOR
-from src.models.bge_encoder import BGEEncoder
-from src.models.siglip_encoder import SigLIPEncoder
 from src.search.dedup import dedup_adjacent
 from src.search.fusion import ScoredCandidate, fuse_results, weights_for_query
 
+if TYPE_CHECKING:
+    from qdrant_client import QdrantClient, models
+
+    from src.models.bge_encoder import BGEEncoder
+    from src.models.siglip_encoder import SigLIPEncoder
+
 
 def _video_filter(video_id: str | None) -> models.Filter | None:
+    from qdrant_client import models
+
     if not video_id:
         return None
     return models.Filter(
@@ -73,4 +77,3 @@ def hybrid_search(
     image_results = image_search(client, siglip, query, collection_name, top_n, video_id)
     fused = fuse_results(text_results, image_results, alpha=alpha, beta=beta)
     return dedup_adjacent(fused, top_k=top_k)
-
