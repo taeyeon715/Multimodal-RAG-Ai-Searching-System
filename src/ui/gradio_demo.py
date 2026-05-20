@@ -271,7 +271,7 @@ def make_error_outputs(
     list[dict[str, str]],
     str,
     str,
-    str,
+    str | None,
     str,
     str,
     pd.DataFrame,
@@ -292,7 +292,7 @@ def make_error_outputs(
         make_chat_turn(history, query, None, error),
         status,
         "### 대표 결과\n\n검색 중 오류가 발생했습니다.",
-        "<p>대표 영상 클립을 표시할 수 없습니다.</p>",
+        None,
         "### Analyzer\n\n검색 중 오류가 발생해 분석 결과를 표시할 수 없습니다.",
         "관련 영상이 없습니다.",
         empty,
@@ -344,6 +344,60 @@ def create_clip(row: dict[str, Any] | None) -> tuple[str | None, str]:
     if result.returncode != 0 or not clip_path.exists():
         return None, "ffmpeg 실행에 실패했습니다. 표와 프레임 근거만 표시합니다."
     return str(clip_path), "Top-1 미리보기 클립을 생성했습니다."
+
+
+def create_full_video_from_timestamp(row: dict[str, Any] | None) -> tuple[str | None, str]:
+    if not row:
+        return None, "대표 결과가 없어 timestamp preview를 만들 수 없습니다."
+
+    video_path = str(row.get("video_path", ""))
+    if not video_path or not os.path.exists(video_path):
+        return None, "원본 mp4를 찾지 못했습니다."
+
+    start = max(0.0, float(row.get("start_time", 0.0) or 0.0))
+    FULL_VIDEO_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    segment_id = str(row.get("segment_id") or row.get("video_id") or "full_video")
+    safe_segment_id = segment_id.replace("/", "_").replace("\\", "_")
+    target = FULL_VIDEO_CACHE_DIR / f"{safe_segment_id}_from_{start:.1f}s.mp4"
+    if target.exists() and target.stat().st_size > 0:
+        return str(target), f"{start:.1f}s부터 재생되는 전체 영상 preview를 사용합니다."
+
+    stream_copy_cmd = [
+        "ffmpeg",
+        "-y",
+        "-ss",
+        str(start),
+        "-i",
+        video_path,
+        "-c",
+        "copy",
+        "-movflags",
+        "+faststart",
+        str(target),
+    ]
+    encode_cmd = [
+        "ffmpeg",
+        "-y",
+        "-ss",
+        str(start),
+        "-i",
+        video_path,
+        "-vcodec",
+        "libx264",
+        "-acodec",
+        "aac",
+        "-movflags",
+        "+faststart",
+        str(target),
+    ]
+    for cmd in (stream_copy_cmd, encode_cmd):
+        try:
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
+        except Exception:
+            continue
+        if result.returncode == 0 and target.exists() and target.stat().st_size > 0:
+            return str(target), f"{start:.1f}s부터 재생되는 전체 영상 preview를 생성했습니다."
+    return None, "timestamp preview 생성에 실패했습니다. Top-1 clip과 근거 장면을 확인하세요."
 
 
 def cache_full_video_for_gradio(video_path: str, video_id: str) -> str | None:
@@ -417,7 +471,7 @@ def create_app(
         list[dict[str, str]],
         str,
         str,
-        str,
+        str | None,
         str,
         str,
         pd.DataFrame,
@@ -471,7 +525,9 @@ def create_app(
         generated_answer = generate_answer(query, result) if result.result_type == "summary" else ""
         if generated_answer:
             top_card = f"{top_card}\n\n### 생성 답변\n\n{generated_answer}"
-        full_video_html = make_full_video_html(top_row)
+        full_video_path, full_video_message = create_full_video_from_timestamp(top_row)
+        if full_video_message:
+            top_card = f"{top_card}\n\n- **전체 영상:** {full_video_message}"
         videos_card = make_videos_card(result)
         analysis_summary = make_analysis_summary(result)
         debug_card = make_debug_card(result) if show_debug else analysis_summary
@@ -488,7 +544,7 @@ def create_app(
             make_chat_turn(history, query, result),
             status,
             top_card,
-            full_video_html,
+            full_video_path,
             analysis_summary,
             videos_card,
             table,
@@ -522,7 +578,7 @@ def create_app(
             with gr.Column(scale=6, min_width=520):
                 gr.Markdown("## 대표 영상")
                 clip = gr.Video(label="Top-1 clip preview")
-                full_video = gr.HTML(label="전체 영상 timestamp preview")
+                full_video = gr.Video(label="Full video from timestamp")
                 top_card = gr.Markdown(label="대표 결과")
 
         with gr.Tabs():

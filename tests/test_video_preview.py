@@ -32,6 +32,13 @@ def test_make_full_video_html_uses_cached_tmp_video(tmp_path, monkeypatch):
     assert "#t=5.0" in html
 
 
+def test_create_full_video_from_timestamp_handles_missing_path():
+    video, message = gradio_demo.create_full_video_from_timestamp({"video_path": "", "video_id": "short_001"})
+
+    assert video is None
+    assert "\uc6d0\ubcf8 mp4" in message
+
+
 def _sample_result() -> UnifiedSearchResult:
     plan = QueryPlan(
         intent="compound_scene_search",
@@ -92,5 +99,6 @@ def test_make_error_outputs_returns_all_gradio_outputs():
     assert len(outputs) == 11
     assert outputs[0][-1]["role"] == "assistant"
     assert "RuntimeError" in outputs[1]
+    assert outputs[3] is None
     assert list(outputs[6].columns) == gradio_demo.DISPLAY_COLUMNS
     assert "failed" in outputs[-1]
