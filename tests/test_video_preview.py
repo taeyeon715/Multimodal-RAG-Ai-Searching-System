@@ -1,43 +1,43 @@
-from pathlib import Path
-
 from src.ui import gradio_demo
 from src.search.query_analyzer import QueryPlan, SearchWeights
 from src.search.unified_search import UnifiedSearchResult
 
 
-def test_make_full_video_html_handles_missing_path():
-    html = gradio_demo.make_full_video_html({"video_path": "", "video_id": "short_001"})
-    assert "\uc804\uccb4 \uc601\uc0c1" in html
+def test_extract_youtube_video_id_from_watch_url():
+    video_id = gradio_demo.extract_youtube_video_id(
+        "https://www.youtube.com/watch?v=cDzhaHCTlNU&list=PLgdK4Dcc26GRNGUYGpEEDp0hktLtEnDrd"
+    )
+
+    assert video_id == "cDzhaHCTlNU"
 
 
-def test_make_full_video_html_uses_cached_tmp_video(tmp_path, monkeypatch):
-    source = tmp_path / "short_001.mp4"
-    source.write_bytes(b"fake mp4")
-    cache_dir = tmp_path / "cache"
-    monkeypatch.setattr(gradio_demo, "FULL_VIDEO_CACHE_DIR", cache_dir)
+def test_extract_youtube_video_id_from_shorts_url():
+    video_id = gradio_demo.extract_youtube_video_id("https://www.youtube.com/shorts/cDzhaHCTlNU")
 
-    html = gradio_demo.make_full_video_html(
+    assert video_id == "cDzhaHCTlNU"
+
+
+def test_make_youtube_embed_html_uses_timestamp():
+    html = gradio_demo.make_youtube_embed_html(
         {
-            "video_path": str(source),
-            "video_id": "short_001",
+            "youtube_url": "https://www.youtube.com/watch?v=cDzhaHCTlNU",
+            "video_id": "cDzhaHCTlNU",
             "recipe_name": "test",
             "time": "5.0s - 7.0s",
             "start_time": 5.0,
         }
     )
 
-    cached = Path(cache_dir / "short_001.mp4")
-    assert cached.exists()
-    assert "/file=" in html
-    assert "#t=5.0" in html
+    assert "https://www.youtube.com/embed/cDzhaHCTlNU?start=5" in html
+    assert "https://www.youtube.com/watch?v=cDzhaHCTlNU&t=5s" in html
 
 
-def test_prepare_full_video_seek_handles_missing_path():
-    video, start, message = gradio_demo.prepare_full_video_seek({"video_path": "", "video_id": "short_001"})
+def test_prepare_youtube_embed_handles_missing_video_id():
+    html, start, message = gradio_demo.prepare_youtube_embed({"youtube_url": "", "video_id": "short_001"})
 
-    assert video is None
+    assert "YouTube video_id" in html
     assert start == 0.0
-    assert "\uc6d0\ubcf8 mp4" in message
+    assert "YouTube video_id" in message
 
 
 def _sample_result() -> UnifiedSearchResult:
@@ -100,7 +100,7 @@ def test_make_error_outputs_returns_all_gradio_outputs():
     assert len(outputs) == 12
     assert outputs[0][-1]["role"] == "assistant"
     assert "RuntimeError" in outputs[1]
-    assert outputs[3] is None
+    assert "YouTube" in outputs[3]
     assert outputs[4] == 0.0
     assert list(outputs[7].columns) == gradio_demo.DISPLAY_COLUMNS
     assert "failed" in outputs[-1]

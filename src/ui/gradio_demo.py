@@ -4,18 +4,15 @@ import os
 import shutil
 import subprocess
 import time
+from html import escape
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import parse_qs, urlparse
 
 import gradio as gr
 import pandas as pd
 
-from src.generation.answer_generator import generate_answer
 from src.index.build_index import COLLECTION_NAME
-from src.index.qdrant_client import get_qdrant_client
-from src.models.bge_encoder import BGEEncoder
-from src.models.siglip_encoder import SigLIPEncoder
 from src.search.unified_search import UnifiedSearchResult, unified_search
 
 
@@ -41,7 +38,6 @@ EXAMPLE_QUERIES = [
 DEFAULT_QUERY = "대파 넣는 장면"
 CLIP_DIR = Path("/tmp/cooking_search_clips")
 FRAME_CACHE_DIR = Path("/tmp/cooking_search_frames")
-FULL_VIDEO_CACHE_DIR = Path("/tmp/cooking_search_full_videos")
 
 
 def format_result(candidate: Any, rank: int) -> dict[str, Any]:
@@ -293,7 +289,7 @@ def make_error_outputs(
         make_chat_turn(history, query, None, error),
         status,
         "### 대표 결과\n\n검색 중 오류가 발생했습니다.",
-        None,
+        make_youtube_embed_html(None),
         0.0,
         "### Analyzer\n\n검색 중 오류가 발생해 분석 결과를 표시할 수 없습니다.",
         "관련 영상이 없습니다.",
@@ -348,54 +344,81 @@ def create_clip(row: dict[str, Any] | None) -> tuple[str | None, str]:
     return str(clip_path), "Top-1 미리보기 클립을 생성했습니다."
 
 
-def prepare_full_video_seek(row: dict[str, Any] | None) -> tuple[str | None, float, str]:
-    if not row:
-        return None, 0.0, "대표 결과가 없어 전체 영상을 표시할 수 없습니다."
+def extract_youtube_video_id(youtube_url: str = "", video_id: str = "") -> str:
+    """Return a YouTube video id from a URL or already-normalized id."""
+    raw_video_id = str(video_id or "").strip()
+    if raw_video_id and not raw_video_id.startswith("short_"):
+        return raw_video_id
 
-    video_path = str(row.get("video_path", ""))
-    if not video_path or not os.path.exists(video_path):
-        return None, 0.0, "원본 mp4를 찾지 못했습니다."
+    url = str(youtube_url or "").strip()
+    if not url:
+        return ""
+
+    parsed = urlparse(url)
+    host = parsed.netloc.lower()
+    path_parts = [part for part in parsed.path.split("/") if part]
+    if "youtu.be" in host and path_parts:
+        return path_parts[0]
+    if "youtube.com" in host:
+        query_video_id = parse_qs(parsed.query).get("v", [""])[0]
+        if query_video_id:
+            return query_video_id
+        if path_parts and path_parts[0] in {"embed", "shorts"} and len(path_parts) > 1:
+            return path_parts[1]
+    return ""
+
+
+def make_youtube_embed_html(row: dict[str, Any] | None) -> str:
+    if not row:
+        return "<p>대표 결과가 없어 YouTube 미리보기를 표시할 수 없습니다.</p>"
+
+    resolved_video_id = extract_youtube_video_id(
+        youtube_url=str(row.get("youtube_url", "")),
+        video_id=str(row.get("video_id", "")),
+    )
+    if not resolved_video_id:
+        return "<p>YouTube video_id를 찾지 못했습니다. 표와 프레임 근거를 확인하세요.</p>"
+
+    start_time = max(0, int(float(row.get("start_time", 0.0) or 0.0)))
+    label = escape(f"{row.get('recipe_name', '')} / {row.get('video_id', '')} / {row.get('time', '')}")
+    embed_url = f"https://www.youtube.com/embed/{resolved_video_id}?start={start_time}&rel=0"
+    watch_url = f"https://www.youtube.com/watch?v={resolved_video_id}&t={start_time}s"
+    return f"""
+<div style="width: 100%;">
+  <p><strong>YouTube timestamp preview</strong><br>{label}</p>
+  <iframe
+    src="{embed_url}"
+    title="YouTube timestamp preview"
+    style="width: 100%; aspect-ratio: 16 / 9; border: 0; border-radius: 8px;"
+    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+    allowfullscreen>
+  </iframe>
+  <p><a href="{watch_url}" target="_blank" rel="noopener noreferrer">YouTube에서 {start_time}s부터 열기</a></p>
+</div>
+""".strip()
+
+
+def prepare_youtube_embed(row: dict[str, Any] | None) -> tuple[str, float, str]:
+    if not row:
+        return make_youtube_embed_html(None), 0.0, "대표 결과가 없어 YouTube 미리보기를 표시할 수 없습니다."
+
+    resolved_video_id = extract_youtube_video_id(
+        youtube_url=str(row.get("youtube_url", "")),
+        video_id=str(row.get("video_id", "")),
+    )
+    if not resolved_video_id:
+        return make_youtube_embed_html(row), 0.0, "YouTube video_id를 찾지 못했습니다."
 
     start = max(0.0, float(row.get("start_time", 0.0) or 0.0))
-    cached = cache_full_video_for_gradio(video_path, str(row.get("video_id", "")))
-    if not cached:
-        return None, start, "전체 영상 파일을 캐시하지 못했습니다."
-    return str(cached), start, f"원본 전체 영상을 열고 {start:.1f}s 위치로 이동합니다."
-
-
-def cache_full_video_for_gradio(video_path: str, video_id: str) -> str | None:
-    if not video_path or not os.path.exists(video_path):
-        return None
-
-    FULL_VIDEO_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    source = Path(video_path)
-    safe_video_id = (video_id or source.stem).replace("/", "_").replace("\\", "_")
-    target = FULL_VIDEO_CACHE_DIR / f"{safe_video_id}{source.suffix or '.mp4'}"
-    try:
-        if not target.exists() or target.stat().st_size != source.stat().st_size:
-            shutil.copy2(source, target)
-    except OSError:
-        return None
-    return str(target)
+    return make_youtube_embed_html(row), start, f"YouTube 영상을 {start:.1f}s 위치부터 표시합니다."
 
 
 def make_full_video_html(row: dict[str, Any] | None) -> str:
-    if not row:
-        return "<p>전체 영상 미리보기를 표시할 대표 결과가 없습니다.</p>"
+    return make_youtube_embed_html(row)
 
-    cached = cache_full_video_for_gradio(str(row.get("video_path", "")), str(row.get("video_id", "")))
-    if not cached:
-        return "<p>전체 영상 미리보기를 표시할 수 없습니다. 클립, 표, 프레임 근거를 확인하세요.</p>"
 
-    start_time = max(0.0, float(row.get("start_time", 0.0) or 0.0))
-    label = f"{row.get('recipe_name', '')} / {row.get('video_id', '')} / {row.get('time', '')}"
-    file_url = quote(cached)
-    return f"""
-<div>
-  <p><strong>전체 영상 timestamp preview</strong><br>{label}</p>
-  <video controls preload="metadata" style="width: 100%; max-height: 520px;" src="/file={file_url}#t={start_time:.1f}"></video>
-</div>
-""".strip()
+def prepare_full_video_seek(row: dict[str, Any] | None) -> tuple[str, float, str]:
+    return prepare_youtube_embed(row)
 
 
 def cache_frame_for_gradio(frame_path: str, rank: int) -> str | None:
@@ -416,6 +439,11 @@ def create_app(
     collection_name: str = COLLECTION_NAME,
     adapter_path: str | None = None,
 ) -> gr.Blocks:
+    from src.generation.answer_generator import generate_answer
+    from src.index.qdrant_client import get_qdrant_client
+    from src.models.bge_encoder import BGEEncoder
+    from src.models.siglip_encoder import SigLIPEncoder
+
     adapter_path = adapter_path or os.getenv("SIGLIP_ADAPTER_PATH")
     if not adapter_path:
         raise ValueError("SIGLIP adapter path is required. Set SIGLIP_ADAPTER_PATH.")
@@ -489,9 +517,9 @@ def create_app(
         generated_answer = generate_answer(query, result) if result.result_type == "summary" else ""
         if generated_answer:
             top_card = f"{top_card}\n\n### 생성 답변\n\n{generated_answer}"
-        full_video_path, full_video_start, full_video_message = prepare_full_video_seek(top_row)
+        youtube_embed_html, full_video_start, full_video_message = prepare_youtube_embed(top_row)
         if full_video_message:
-            top_card = f"{top_card}\n\n- **전체 영상:** {full_video_message}"
+            top_card = f"{top_card}\n\n- **YouTube 미리보기:** {full_video_message}"
         videos_card = make_videos_card(result)
         analysis_summary = make_analysis_summary(result)
         debug_card = make_debug_card(result) if show_debug else analysis_summary
@@ -508,7 +536,7 @@ def create_app(
             make_chat_turn(history, query, result),
             status,
             top_card,
-            full_video_path,
+            youtube_embed_html,
             full_video_start,
             analysis_summary,
             videos_card,
@@ -543,7 +571,7 @@ def create_app(
             with gr.Column(scale=6, min_width=520):
                 gr.Markdown("## 대표 영상")
                 clip = gr.Video(label="Top-1 clip preview")
-                full_video = gr.Video(label="Original full video at timestamp", elem_id="full-video-timestamp")
+                youtube_embed = gr.HTML(label="YouTube timestamp preview")
                 full_video_start = gr.Number(value=0, visible=False)
                 top_card = gr.Markdown(label="대표 결과")
 
@@ -564,7 +592,7 @@ def create_app(
             chatbot,
             status,
             top_card,
-            full_video,
+            youtube_embed,
             full_video_start,
             analysis_summary,
             videos_card,
@@ -574,46 +602,63 @@ def create_app(
             debug_card,
             performance,
         ]
-        seek_js = """
-(startTime) => {
-  const target = Number(startTime || 0);
-  const seek = () => {
-    const root = document.querySelector("#full-video-timestamp");
-    const video = root ? root.querySelector("video") : null;
-    if (!video) {
-      return;
+        button.click(run, inputs=run_inputs, outputs=run_outputs)
+        query.submit(run, inputs=run_inputs, outputs=run_outputs)
+    return demo
+
+
+def create_preview_app() -> gr.Blocks:
+    sample_row = {
+        "rank": 1,
+        "recipe_name": "YouTube playlist preview",
+        "video_id": "cDzhaHCTlNU",
+        "time": "12.0s - 20.0s",
+        "caption": "Whisper ASR로 생성될 장면 캡션 예시입니다.",
+        "text_score": 0.91,
+        "image_score": 0.72,
+        "hybrid_score": 0.84,
+        "youtube_url": "https://www.youtube.com/watch?v=cDzhaHCTlNU&list=PLgdK4Dcc26GRNGUYGpEEDp0hktLtEnDrd",
+        "start_time": 12.0,
     }
-    const jump = () => {
-      try {
-        video.currentTime = target;
-        video.play().catch(() => {});
-      } catch (error) {
-        console.warn("Full video seek failed", error);
-      }
-    };
-    if (video.readyState >= 1) {
-      jump();
-    } else {
-      video.addEventListener("loadedmetadata", jump, { once: true });
-    }
-  };
-  window.setTimeout(seek, 600);
-}
-"""
-        button.click(run, inputs=run_inputs, outputs=run_outputs).then(
-            fn=None,
-            inputs=[full_video_start],
-            outputs=[],
-            js=seek_js,
-        )
-        query.submit(run, inputs=run_inputs, outputs=run_outputs).then(
-            fn=None,
-            inputs=[full_video_start],
-            outputs=[],
-            js=seek_js,
-        )
+    table = pd.DataFrame([{key: sample_row[key] for key in DISPLAY_COLUMNS}])
+    with gr.Blocks(title="Cooking Shorts Multimodal Search Preview") as demo:
+        gr.Markdown("# Cooking Shorts Multimodal Search")
+        gr.Markdown("**Preview mode:** Qdrant와 모델을 연결하지 않고 로컬 UI만 확인합니다.")
+        with gr.Row():
+            with gr.Column(scale=4, min_width=360):
+                query = gr.Textbox(label="질문", value="이 재생목록에서 양념 넣는 장면 찾아줘", lines=2)
+                gr.Slider(1, 10, value=5, step=1, label="Top K")
+                gr.Textbox(label="특정 video_id", placeholder="cDzhaHCTlNU")
+                gr.Markdown(
+                    "### Analyzer\n"
+                    "- **intent:** `scene_search`\n"
+                    "- **query_type:** `ingredient_action`\n"
+                    "- **scope:** `playlist`\n"
+                    "- **weights:** text `0.65` / image `0.35`"
+                )
+            with gr.Column(scale=6, min_width=520):
+                gr.Markdown("## 대표 영상")
+                gr.HTML(make_youtube_embed_html(sample_row))
+                gr.Markdown(
+                    "### 대표 장면: YouTube playlist preview\n"
+                    "- **상태:** preview\n"
+                    "- **video_id:** `cDzhaHCTlNU`\n"
+                    "- **시간:** 12.0s - 20.0s\n"
+                    "- **캡션:** Whisper ASR로 생성될 장면 캡션 예시입니다."
+                )
+        with gr.Tabs():
+            with gr.Tab("근거 장면"):
+                gr.Dataframe(table, wrap=True, interactive=False)
+            with gr.Tab("관련 영상"):
+                gr.Markdown("1. **YouTube playlist preview** - `cDzhaHCTlNU`")
+            with gr.Tab("Performance"):
+                gr.Markdown("### 실행 상태\n- **status:** `preview`\n- **collection:** `youtube_playlist_segments`")
+        query.submit(lambda value: value, inputs=query, outputs=query)
     return demo
 
 
 if __name__ == "__main__":
-    create_app().launch()
+    if os.getenv("GRADIO_PREVIEW_MODE") == "1":
+        create_preview_app().launch(server_name="127.0.0.1", server_port=7860, share=False)
+    else:
+        create_app().launch()

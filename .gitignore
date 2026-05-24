@@ -11,6 +11,7 @@ venv/
 
 # Data and model artifacts
 /data/
+/korean_cooking_shorts_dataset/
 *.parquet
 *.pkl
 *.npy
@@ -40,3 +41,4 @@ USER_SCENARIO_NOTES.md
 Thumbs.db
 .vscode/
 .idea/
+.gradio_preview*.log

@@ -13,3 +13,6 @@ Pillow
 gradio
 opencv-python
 google-genai
+google-api-python-client
+yt-dlp
+openai-whisper

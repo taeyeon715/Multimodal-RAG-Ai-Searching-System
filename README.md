@@ -29,6 +29,54 @@ Colab + Qdrant Cloud + Gradio 기반의 한국 요리 쇼츠 멀티모달 검색
 | `short_075` + `양념 넣는 장면` | 특정 영상 내부에서만 장면을 검색합니다. |
 | `이 영상 재료 정리해줘` | 검색된 장면 context를 기반으로 요약/추천형 답변을 생성할 수 있습니다. |
 
+## YouTube Playlist Pipeline
+
+The project can now build its search dataset directly from this YouTube playlist:
+
+```text
+https://www.youtube.com/watch?v=cDzhaHCTlNU&list=PLgdK4Dcc26GRNGUYGpEEDp0hktLtEnDrd
+```
+
+The playlist pipeline is:
+
+```text
+YouTube playlist URL
+  -> playlistItems.list metadata fetch
+  -> temporary yt-dlp video download
+  -> Whisper ASR timestamped transcript
+  -> keyframe extraction per ASR segment
+  -> canonical_segments.parquet
+  -> Qdrant index
+  -> Gradio search with YouTube timestamp iframe preview
+```
+
+Temporary mp4 files are deleted after ASR and keyframe extraction by default. The persisted dataset keeps playlist metadata, transcripts, keyframes, and canonical segment rows.
+
+Required Colab Secret:
+
+```text
+YOUTUBE_API_KEY
+```
+
+Run `notebooks/01_prepare_metadata.ipynb` first. It writes:
+
+```text
+MyDrive/
+  youtube_playlist_search_dataset/
+    frames/
+    metadata/playlist_videos.json
+    transcripts/
+
+  cooking_mvp_project/
+    data/processed/canonical_segments.parquet
+```
+
+Then run `02_build_qdrant_index.ipynb` and `03_gradio_demo.ipynb` as before. The notebooks use the Qdrant collection name:
+
+```text
+youtube_playlist_segments
+```
+
 ## 전체 파이프라인
 
 ```text
